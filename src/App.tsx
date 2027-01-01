@@ -94,10 +94,30 @@ export function App() {
     "Loaded 13 demo IRs — drop a .wav folder or click Open Folder to explore your library."
   );
   const [isDragging, setIsDragging] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
 
   const folderInputRef = useRef<HTMLInputElement>(null);
   const filesInputRef = useRef<HTMLInputElement>(null);
   const snapshotInputRef = useRef<HTMLInputElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [menuOpen]);
 
   // Restore last scanned library from IndexedDB on startup if present
   useEffect(() => {
@@ -503,58 +523,112 @@ export function App() {
           </span>
         </div>
 
-        <div className="topbar-actions">
+        <div className="topbar-actions" ref={menuRef}>
           <button
-            id="btn-open-folder"
+            id="btn-topbar-menu"
             type="button"
-            className="btn btn-primary"
-            onClick={() => void handleOpenFolder()}
+            className={`menu-trigger ${menuOpen ? "active" : ""}`}
+            aria-label="Library actions menu"
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen((v) => !v)}
           >
-            Open Folder
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+              <circle cx="8" cy="3" r="1.4" />
+              <circle cx="8" cy="8" r="1.4" />
+              <circle cx="8" cy="13" r="1.4" />
+            </svg>
           </button>
-          <button
-            id="btn-open-files"
-            type="button"
-            className="btn"
-            onClick={() => void handleOpenFiles()}
-          >
-            + WAVs
-          </button>
-          <button
-            id="btn-export-zip"
-            type="button"
-            className={`btn ${shortlistedIrs.length > 0 ? "btn-active" : ""}`}
-            onClick={() => void handleExportShortlistZip()}
-            title="Bundle shortlisted WAV files into a ZIP ready for VoidX-Control"
-          >
-            Export ZIP ({shortlistedIrs.length})
-          </button>
-          <button
-            id="btn-demo-pack"
-            type="button"
-            className="btn btn-ghost"
-            onClick={() =>
-              ingestNewItems(generateDemoLibrary(), "Demo Pack", null, undefined, false)
-            }
-          >
-            Demo
-          </button>
-          <button
-            type="button"
-            className="btn btn-ghost"
-            onClick={handleExportSnapshot}
-            title="Export tags & shortlist JSON to sync between Desktop and Android"
-          >
-            Sync Out
-          </button>
-          <button
-            type="button"
-            className="btn btn-ghost"
-            onClick={() => snapshotInputRef.current?.click()}
-            title="Import tags & shortlist JSON snapshot"
-          >
-            Sync In
-          </button>
+
+          {menuOpen && (
+            <div className="menu-dropdown" role="menu">
+              <button
+                id="btn-open-folder"
+                type="button"
+                role="menuitem"
+                className="menu-item"
+                onClick={() => {
+                  setMenuOpen(false);
+                  void handleOpenFolder();
+                }}
+              >
+                <span className="menu-item-main">Open Folder</span>
+                <span className="menu-item-sub">Scan folder &amp; subfolders</span>
+              </button>
+              <button
+                id="btn-open-files"
+                type="button"
+                role="menuitem"
+                className="menu-item"
+                onClick={() => {
+                  setMenuOpen(false);
+                  void handleOpenFiles();
+                }}
+              >
+                <span className="menu-item-main">+ WAVs</span>
+                <span className="menu-item-sub">Add files to current library</span>
+              </button>
+
+              <div className="menu-divider" />
+
+              <button
+                id="btn-export-zip"
+                type="button"
+                role="menuitem"
+                className="menu-item"
+                onClick={() => {
+                  setMenuOpen(false);
+                  void handleExportShortlistZip();
+                }}
+              >
+                <span className="menu-item-row">
+                  <span className="menu-item-main">Export ZIP</span>
+                  <span className="menu-badge mono">{shortlistedIrs.length}</span>
+                </span>
+                <span className="menu-item-sub">Bundle shortlisted IRs</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="menu-item"
+                onClick={() => {
+                  setMenuOpen(false);
+                  handleExportSnapshot();
+                }}
+              >
+                <span className="menu-item-main">Sync Out</span>
+                <span className="menu-item-sub">Export tags &amp; shortlist JSON</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="menu-item"
+                onClick={() => {
+                  setMenuOpen(false);
+                  snapshotInputRef.current?.click();
+                }}
+              >
+                <span className="menu-item-main">Sync In</span>
+                <span className="menu-item-sub">Import tags &amp; shortlist JSON</span>
+              </button>
+
+              <div className="menu-divider" />
+
+              <button
+                id="btn-demo-pack"
+                type="button"
+                role="menuitem"
+                className="menu-item"
+                onClick={() => {
+                  setMenuOpen(false);
+                  ingestNewItems(generateDemoLibrary(), "Demo Pack", null, undefined, false);
+                }}
+              >
+                <span className="menu-item-main">Load Demo Pack</span>
+                <span className="menu-item-sub">13 synthetic test IRs</span>
+              </button>
+            </div>
+          )}
         </div>
       </header>
 
