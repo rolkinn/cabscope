@@ -75,7 +75,7 @@ interface DemoIrRecipe {
 function synthesizeCabIr(recipe: DemoIrRecipe): Float64Array {
   const sr = recipe.sr ?? 48_000;
   const len = Math.round(((recipe.lengthMs ?? 200) / 1000) * sr);
-  let sig = new Float64Array(len);
+  let sig: Float64Array = new Float64Array(len);
   const offset = recipe.preDelaySamples ?? 0;
   sig[Math.min(len - 1, offset)] = recipe.inverted ? -1.0 : 1.0;
 

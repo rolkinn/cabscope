@@ -2,7 +2,7 @@ name: Build CabScope Installers
 
 on:
   push:
-    branches: [main]
+    branches: [main, "setup/cabscope-v0.1"]
     tags: ["v*"]
   workflow_dispatch:
 
