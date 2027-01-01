@@ -1,0 +1,931 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { DuplicatesPanel } from "./components/DuplicatesPanel.tsx";
+import { FrequencyCanvas } from "./components/FrequencyCanvas.tsx";
+import { ImpulseCanvas } from "./components/ImpulseCanvas.tsx";
+import { InspectorPane } from "./components/InspectorPane.tsx";
+import { LibraryPane, type SortKey } from "./components/LibraryPane.tsx";
+import {
+  ToneMapCanvas,
+  type ToneMapAxis,
+  type ToneMapColorBy,
+} from "./components/ToneMapCanvas.tsx";
+import { generateDemoLibrary } from "./lib/demoIrs.ts";
+import { TRACE_COLORS } from "./lib/dsp.ts";
+import {
+  analyzeBrowserFiles,
+  exportShortlistZip,
+  isTauriRuntime,
+  pickAndAnalyzeTauriFiles,
+  pickAndScanTauriFolder,
+} from "./lib/fileSource.ts";
+import {
+  createLibrarySnapshot,
+  DEFAULT_USER_META,
+  loadLibraryCache,
+  loadUserMetaMap,
+  parseLibrarySnapshot,
+  saveLibraryCache,
+  saveUserMetaMap,
+} from "./lib/storage.ts";
+import type {
+  IrAnalysis,
+  IrUserMeta,
+  SmoothingMode,
+  StompFilterSettings,
+} from "./lib/types.ts";
+
+type AnalyzerTab = "frequency" | "impulse" | "tonemap" | "duplicates";
+type MobileTab = "library" | "analyzer" | "inspector";
+
+const INITIAL_DEMO_IRS = generateDemoLibrary();
+
+export function App() {
+  const [items, setItems] = useState<IrAnalysis[]>(INITIAL_DEMO_IRS);
+  const [rootFolder, setRootFolder] = useState<string | null>(null);
+  const rawBuffersRef = useRef<Map<string, Uint8Array>>(new Map());
+
+  const [pinnedIds, setPinnedIds] = useState<string[]>(() =>
+    INITIAL_DEMO_IRS.slice(0, 2).map((d) => d.id)
+  );
+  const [focusedId, setFocusedId] = useState<string | null>(
+    () => INITIAL_DEMO_IRS[0]?.id ?? null
+  );
+  const [referenceId, setReferenceId] = useState<string | null>(
+    () => INITIAL_DEMO_IRS[0]?.id ?? null
+  );
+
+  const [userMeta, setUserMeta] = useState<Record<string, IrUserMeta>>(() =>
+    loadUserMetaMap()
+  );
+
+  // Filters & sorting
+  const [search, setSearch] = useState("");
+  const [packFilter, setPackFilter] = useState("");
+  const [speakerFilter, setSpeakerFilter] = useState("");
+  const [micFilter, setMicFilter] = useState("");
+  const [badgeFilter, setBadgeFilter] = useState("");
+  const [onlyShortlist, setOnlyShortlist] = useState(false);
+  const [sortKey, setSortKey] = useState<SortKey>("name");
+
+  // Visualizer state
+  const [analyzerTab, setAnalyzerTab] = useState<AnalyzerTab>("frequency");
+  const [smoothing, setSmoothing] = useState<SmoothingMode>("oct6");
+  const [deltaMode, setDeltaMode] = useState(false);
+  const [levelMatched, setLevelMatched] = useState(true);
+  const [showBands, setShowBands] = useState(true);
+  const [stompFilter, setStompFilter] = useState<StompFilterSettings>({
+    enabled: false,
+    loCutHz: 80,
+    hiCutHz: 8500,
+  });
+
+  // Stage 2: Tone Map & Duplicates state
+  const [mapXAxis, setMapXAxis] = useState<ToneMapAxis>("brightness");
+  const [mapYAxis, setMapYAxis] = useState<ToneMapAxis>("mids");
+  const [mapColorBy, setMapColorBy] = useState<ToneMapColorBy>("speaker");
+  const [mapShowGhosts, setMapShowGhosts] = useState(true);
+  const [dupThresholdDb, setDupThresholdDb] = useState(1.4);
+
+  // Mobile / responsive state
+  const [mobileTab, setMobileTab] = useState<MobileTab>("analyzer");
+  const [tabletInspectorOpen, setTabletInspectorOpen] = useState(false);
+  const [statusMsg, setStatusMsg] = useState<string | null>(
+    "Loaded 13 demo IRs — drop a .wav folder or click Open Folder to explore your library."
+  );
+  const [isDragging, setIsDragging] = useState(false);
+
+  const folderInputRef = useRef<HTMLInputElement>(null);
+  const filesInputRef = useRef<HTMLInputElement>(null);
+  const snapshotInputRef = useRef<HTMLInputElement>(null);
+
+  // Restore last scanned library from IndexedDB on startup if present
+  useEffect(() => {
+    let cancelled = false;
+    void loadLibraryCache().then((cached) => {
+      if (cancelled || !cached || cached.items.length === 0) return;
+      setItems(cached.items);
+      setRootFolder(cached.rootFolder);
+      setPinnedIds(cached.items.slice(0, Math.min(2, cached.items.length)).map((i) => i.id));
+      setFocusedId(cached.items[0].id);
+      setReferenceId(cached.items[0].id);
+      setStatusMsg(
+        `Restored ${cached.items.length} cached IRs from your last session.`
+      );
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    saveUserMetaMap(userMeta);
+  }, [userMeta]);
+
+  const byId = useMemo(() => {
+    const map = new Map<string, IrAnalysis>();
+    for (const item of items) map.set(item.id, item);
+    return map;
+  }, [items]);
+
+  const filteredItems = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const list = items.filter((item) => {
+      const meta = userMeta[item.id];
+      if (onlyShortlist && !meta?.shortlisted) return false;
+      if (packFilter && item.metadata.pack !== packFilter) return false;
+      if (speakerFilter && item.metadata.speaker !== speakerFilter) return false;
+      if (micFilter && item.metadata.mic !== micFilter) return false;
+      if (badgeFilter && !item.badges.includes(badgeFilter)) return false;
+      if (q) {
+        const hay = [
+          item.name,
+          item.metadata.pack,
+          item.metadata.cab ?? "",
+          item.metadata.speaker ?? "",
+          item.metadata.mic ?? "",
+          ...item.badges,
+          ...(meta?.tags ?? []),
+        ]
+          .join(" ")
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const sorted = [...list];
+    sorted.sort((a, b) => {
+      switch (sortKey) {
+        case "brightness":
+          return b.brightnessIndex - a.brightnessIndex;
+        case "mids":
+          return b.midContourIndex - a.midContourIndex;
+        case "centroid":
+          return b.spectralCentroidHz - a.spectralCentroidHz;
+        case "predelay":
+          return b.timeDomain.preDelayMs - a.timeDomain.preDelayMs;
+        case "duration":
+          return b.durationMs - a.durationMs;
+        default:
+          return a.name.localeCompare(b.name);
+      }
+    });
+    return sorted;
+  }, [
+    items,
+    userMeta,
+    search,
+    packFilter,
+    speakerFilter,
+    micFilter,
+    badgeFilter,
+    onlyShortlist,
+    sortKey,
+  ]);
+
+  const filteredIdSet = useMemo(
+    () => new Set(filteredItems.map((i) => i.id)),
+    [filteredItems]
+  );
+
+  const shortlistedIrs = useMemo(
+    () => items.filter((i) => userMeta[i.id]?.shortlisted),
+    [items, userMeta]
+  );
+
+  const pinnedIrs = useMemo(
+    () =>
+      pinnedIds
+        .map((id) => byId.get(id))
+        .filter((x): x is IrAnalysis => Boolean(x)),
+    [pinnedIds, byId]
+  );
+
+  const focusedIr = focusedId ? byId.get(focusedId) ?? null : null;
+
+  const ingestNewItems = useCallback(
+    (
+      incoming: IrAnalysis[],
+      label: string,
+      newRootFolder: string | null,
+      buffers?: Map<string, Uint8Array>,
+      persistCache = true
+    ) => {
+      if (incoming.length === 0) {
+        setStatusMsg(`No valid .wav IR files found in ${label}.`);
+        return;
+      }
+      setItems(incoming);
+      setRootFolder(newRootFolder);
+      rawBuffersRef.current = buffers ?? new Map();
+      setPinnedIds(
+        incoming.slice(0, Math.min(2, incoming.length)).map((i) => i.id)
+      );
+      setFocusedId(incoming[0].id);
+      setReferenceId(incoming[0].id);
+      setPackFilter("");
+      setSpeakerFilter("");
+      setMicFilter("");
+      setBadgeFilter("");
+      setStatusMsg(`Analyzed ${incoming.length} IRs from ${label}.`);
+      if (persistCache) {
+        void saveLibraryCache(incoming, newRootFolder);
+      }
+    },
+    []
+  );
+
+  const handleOpenFolder = async () => {
+    if (isTauriRuntime()) {
+      try {
+        setStatusMsg("Scanning folder with native Rust DSP engine...");
+        const res = await pickAndScanTauriFolder();
+        if (!res) {
+          setStatusMsg(null);
+          return;
+        }
+        ingestNewItems(res.report.items, "selected folder", res.rootFolder);
+      } catch (err) {
+        setStatusMsg(`Folder scan error: ${String(err)}`);
+      }
+      return;
+    }
+    folderInputRef.current?.click();
+  };
+
+  const handleOpenFiles = async () => {
+    if (isTauriRuntime()) {
+      try {
+        setStatusMsg("Analyzing selected WAV files...");
+        const res = await pickAndAnalyzeTauriFiles();
+        if (!res) {
+          setStatusMsg(null);
+          return;
+        }
+        ingestNewItems(res.report.items, "selected files", null, res.rawBuffers);
+      } catch (err) {
+        setStatusMsg(`File load error: ${String(err)}`);
+      }
+      return;
+    }
+    filesInputRef.current?.click();
+  };
+
+  const handleBrowserFileList = async (files: FileList | null, label: string) => {
+    if (!files || files.length === 0) return;
+    setStatusMsg(`Analyzing ${files.length} files...`);
+    const res = await analyzeBrowserFiles(files, (done, total) => {
+      setStatusMsg(`Analyzing ${done} / ${total} WAV files...`);
+    });
+    ingestNewItems(res.report.items, label, null, res.rawBuffers);
+  };
+
+  const handleTogglePin = (id: string) => {
+    setPinnedIds((prev) => {
+      if (prev.includes(id)) {
+        const next = prev.filter((x) => x !== id);
+        if (referenceId === id) setReferenceId(next[0] ?? null);
+        return next;
+      }
+      if (prev.length >= 6) {
+        return [...prev.slice(1), id];
+      }
+      if (!referenceId) setReferenceId(id);
+      return [...prev, id];
+    });
+  };
+
+  const handleComparePair = (targetId: string, matchId: string) => {
+    setPinnedIds([targetId, matchId]);
+    setReferenceId(targetId);
+    setFocusedId(matchId);
+    setAnalyzerTab("frequency");
+    setDeltaMode(true);
+    if (window.innerWidth < 760) setMobileTab("analyzer");
+  };
+
+  const handleOverlayCluster = (memberIds: string[]) => {
+    const slice = memberIds.slice(0, 6);
+    setPinnedIds(slice);
+    setReferenceId(slice[0] ?? null);
+    setFocusedId(slice[0] ?? null);
+    setDeltaMode(true);
+    setAnalyzerTab("frequency");
+  };
+
+  const handleUpdateUserMeta = (id: string, patch: Partial<IrUserMeta>) => {
+    setUserMeta((prev) => ({
+      ...prev,
+      [id]: { ...(prev[id] ?? DEFAULT_USER_META), ...patch },
+    }));
+  };
+
+  const handleExportShortlistZip = async () => {
+    try {
+      setStatusMsg("Packaging shortlisted IRs into ZIP...");
+      const res = await exportShortlistZip({
+        shortlisted: shortlistedIrs,
+        rootFolder,
+        rawBuffers: rawBuffersRef.current,
+      });
+      if (res.exportedCount === 0) {
+        setStatusMsg("Shortlist export cancelled.");
+      } else {
+        setStatusMsg(
+          `Exported ${res.exportedCount} shortlisted IRs to ${res.destination} (ready for VoidX-Control).`
+        );
+      }
+    } catch (err) {
+      setStatusMsg(`Export failed: ${String(err)}`);
+    }
+  };
+
+  const handleExportSnapshot = () => {
+    const json = createLibrarySnapshot(userMeta);
+    const blob = new Blob([json], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "cabscope-library-snapshot.json";
+    a.click();
+    URL.revokeObjectURL(url);
+    setStatusMsg(
+      "Exported tags & shortlist snapshot (transfer between Desktop & Android)."
+    );
+  };
+
+  const handleImportSnapshot = async (file: File | null) => {
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const imported = parseLibrarySnapshot(text);
+      setUserMeta((prev) => ({ ...prev, ...imported }));
+      setStatusMsg(`Imported ${Object.keys(imported).length} IR annotations.`);
+    } catch (err) {
+      setStatusMsg(`Snapshot import failed: ${String(err)}`);
+    }
+  };
+
+  return (
+    <div
+      className="app-shell"
+      onDragOver={(e) => {
+        e.preventDefault();
+        setIsDragging(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setIsDragging(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setIsDragging(false);
+        void handleBrowserFileList(e.dataTransfer.files, "dropped files");
+      }}
+    >
+      {/* Hidden browser inputs */}
+      <input
+        ref={folderInputRef}
+        type="file"
+        multiple
+        // @ts-expect-error webkitdirectory is standard in Chromium/WebKit/Gecko
+        webkitdirectory=""
+        style={{ display: "none" }}
+        onChange={(e) => {
+          void handleBrowserFileList(e.target.files, "folder");
+          e.target.value = "";
+        }}
+      />
+      <input
+        ref={filesInputRef}
+        type="file"
+        accept=".wav,audio/wav"
+        multiple
+        style={{ display: "none" }}
+        onChange={(e) => {
+          void handleBrowserFileList(e.target.files, "WAV selection");
+          e.target.value = "";
+        }}
+      />
+      <input
+        ref={snapshotInputRef}
+        type="file"
+        accept=".json,application/json"
+        style={{ display: "none" }}
+        onChange={(e) => {
+          void handleImportSnapshot(e.target.files?.[0] ?? null);
+          e.target.value = "";
+        }}
+      />
+
+      {/* Top Studio Bar */}
+      <header className="topbar">
+        <div className="brand">
+          <div className="brand-mark" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+              <path
+                d="M1.5 11.5C3.2 11.5 4 4.5 6.2 4.5C8.4 4.5 9.2 9.2 11.4 7.8C13 6.8 13.8 10.5 14.5 11.5"
+                stroke="#e59a3c"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+              />
+            </svg>
+          </div>
+          <h1 className="brand-title">CabScope</h1>
+          <span className="brand-sub">
+            IR Library Analyzer · StompStation PRO Ready
+          </span>
+        </div>
+
+        <div className="topbar-actions">
+          <button
+            id="btn-open-folder"
+            type="button"
+            className="btn btn-primary"
+            onClick={() => void handleOpenFolder()}
+          >
+            Open Folder
+          </button>
+          <button
+            id="btn-open-files"
+            type="button"
+            className="btn"
+            onClick={() => void handleOpenFiles()}
+          >
+            + WAVs
+          </button>
+          <button
+            id="btn-export-zip"
+            type="button"
+            className={`btn ${shortlistedIrs.length > 0 ? "btn-active" : ""}`}
+            onClick={() => void handleExportShortlistZip()}
+            title="Bundle shortlisted WAV files into a ZIP ready for VoidX-Control"
+          >
+            Export ZIP ({shortlistedIrs.length})
+          </button>
+          <button
+            id="btn-demo-pack"
+            type="button"
+            className="btn btn-ghost"
+            onClick={() =>
+              ingestNewItems(generateDemoLibrary(), "Demo Pack", null, undefined, false)
+            }
+          >
+            Demo
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={handleExportSnapshot}
+            title="Export tags & shortlist JSON to sync between Desktop and Android"
+          >
+            Sync Out
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={() => snapshotInputRef.current?.click()}
+            title="Import tags & shortlist JSON snapshot"
+          >
+            Sync In
+          </button>
+        </div>
+      </header>
+
+      {/* Main Responsive Workbench */}
+      <main
+        className={`workbench tab-${mobileTab} ${
+          tabletInspectorOpen ? "show-inspector" : ""
+        }`}
+      >
+        <LibraryPane
+          items={items}
+          filteredItems={filteredItems}
+          pinnedIds={pinnedIds}
+          focusedId={focusedId}
+          userMeta={userMeta}
+          search={search}
+          onSearchChange={setSearch}
+          packFilter={packFilter}
+          onPackFilterChange={setPackFilter}
+          speakerFilter={speakerFilter}
+          onSpeakerFilterChange={setSpeakerFilter}
+          micFilter={micFilter}
+          onMicFilterChange={setMicFilter}
+          badgeFilter={badgeFilter}
+          onBadgeFilterChange={setBadgeFilter}
+          onlyShortlist={onlyShortlist}
+          shortlistCount={shortlistedIrs.length}
+          onToggleOnlyShortlist={() => setOnlyShortlist((v) => !v)}
+          sortKey={sortKey}
+          onSortKeyChange={setSortKey}
+          onSelectIr={(id) => {
+            setFocusedId(id);
+            if (window.innerWidth < 760) setMobileTab("analyzer");
+          }}
+          onTogglePin={handleTogglePin}
+          onToggleStar={(id) =>
+            handleUpdateUserMeta(id, {
+              starred: !(userMeta[id]?.starred ?? false),
+            })
+          }
+        />
+
+        {/* Center Analyzer Stage */}
+        <section className="pane pane-analyzer" aria-label="Acoustic Visualizer">
+          <div className="analyzer-toolbar">
+            <div className="toolbar-cluster">
+              <div className="seg-group" role="tablist" aria-label="Visualizer view">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={analyzerTab === "frequency"}
+                  className={`seg-btn ${analyzerTab === "frequency" ? "active" : ""}`}
+                  onClick={() => setAnalyzerTab("frequency")}
+                >
+                  Frequency
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={analyzerTab === "impulse"}
+                  className={`seg-btn ${analyzerTab === "impulse" ? "active" : ""}`}
+                  onClick={() => setAnalyzerTab("impulse")}
+                >
+                  Impulse
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={analyzerTab === "tonemap"}
+                  className={`seg-btn ${analyzerTab === "tonemap" ? "active" : ""}`}
+                  onClick={() => setAnalyzerTab("tonemap")}
+                >
+                  Tone Map
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={analyzerTab === "duplicates"}
+                  className={`seg-btn ${analyzerTab === "duplicates" ? "active" : ""}`}
+                  onClick={() => setAnalyzerTab("duplicates")}
+                >
+                  Duplicates
+                </button>
+              </div>
+
+              {analyzerTab === "frequency" && (
+                <div className="seg-group" aria-label="Octave smoothing">
+                  {(
+                    [
+                      ["raw", "Raw"],
+                      ["oct12", "1/12"],
+                      ["oct6", "1/6"],
+                      ["oct3", "1/3"],
+                    ] as Array<[SmoothingMode, string]>
+                  ).map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      className={`seg-btn ${smoothing === val ? "active" : ""}`}
+                      onClick={() => setSmoothing(val)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {analyzerTab === "tonemap" && (
+                <>
+                  <select
+                    className="select"
+                    value={mapXAxis}
+                    onChange={(e) => setMapXAxis(e.target.value as ToneMapAxis)}
+                    aria-label="Tone Map X axis"
+                  >
+                    <option value="brightness">X: Brightness</option>
+                    <option value="centroid">X: Centroid Hz</option>
+                    <option value="tightness">X: Low Tightness</option>
+                  </select>
+                  <select
+                    className="select"
+                    value={mapYAxis}
+                    onChange={(e) => setMapYAxis(e.target.value as ToneMapAxis)}
+                    aria-label="Tone Map Y axis"
+                  >
+                    <option value="mids">Y: Mid Contour</option>
+                    <option value="tightness">Y: Low Tightness</option>
+                    <option value="tail">Y: Decay Tail</option>
+                  </select>
+                  <select
+                    className="select"
+                    value={mapColorBy}
+                    onChange={(e) => setMapColorBy(e.target.value as ToneMapColorBy)}
+                    aria-label="Tone Map color by"
+                  >
+                    <option value="speaker">Color: Speaker</option>
+                    <option value="mic">Color: Mic</option>
+                    <option value="pack">Color: Pack</option>
+                    <option value="phase">Color: MPT / Raw</option>
+                    <option value="shortlist">Color: Shortlist</option>
+                  </select>
+                </>
+              )}
+            </div>
+
+            <div className="toolbar-cluster">
+              {analyzerTab === "frequency" && (
+                <>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${deltaMode ? "btn-active" : ""}`}
+                    onClick={() => setDeltaMode((v) => !v)}
+                    title="Plot curves relative to the Reference IR (0 dB baseline)"
+                  >
+                    Delta Ref
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${levelMatched ? "btn-active" : ""}`}
+                    onClick={() => setLevelMatched((v) => !v)}
+                    title="Normalize curve display to 100 Hz – 6 kHz mean for fair tonal comparison"
+                  >
+                    Level Match
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${showBands ? "btn-active" : ""}`}
+                    onClick={() => setShowBands((v) => !v)}
+                  >
+                    Bands
+                  </button>
+                </>
+              )}
+              {analyzerTab === "tonemap" && (
+                <button
+                  type="button"
+                  className={`btn btn-sm ${mapShowGhosts ? "btn-active" : ""}`}
+                  onClick={() => setMapShowGhosts((v) => !v)}
+                  title="Show filtered-out IRs faintly for context"
+                >
+                  Show Context
+                </button>
+              )}
+              <button
+                type="button"
+                className={`btn btn-sm tablet-only-btn ${
+                  tabletInspectorOpen ? "btn-active" : ""
+                }`}
+                onClick={() => setTabletInspectorOpen((v) => !v)}
+              >
+                Inspector
+              </button>
+            </div>
+          </div>
+
+          {/* Pinned Comparison Strip */}
+          {analyzerTab !== "duplicates" && (
+            <div className="pinned-strip">
+              {pinnedIrs.length === 0 ? (
+                <span style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>
+                  Click numbered checkboxes in the Library (or Shift+Click dots on the Tone Map) to pin up to 6 IRs.
+                </span>
+              ) : (
+                pinnedIrs.map((ir, idx) => {
+                  const isRef =
+                    deltaMode &&
+                    (referenceId === ir.id || (!referenceId && idx === 0));
+                  return (
+                    <div
+                      key={ir.id}
+                      className={`pinned-pill ${isRef ? "ref" : ""}`}
+                    >
+                      <span
+                        className="pinned-swatch"
+                        style={{
+                          background: TRACE_COLORS[idx % TRACE_COLORS.length],
+                        }}
+                      />
+                      <span
+                        className="pinned-label"
+                        style={{ cursor: "pointer" }}
+                        onClick={() => setFocusedId(ir.id)}
+                        title={ir.name}
+                      >
+                        {ir.name}
+                      </span>
+                      {deltaMode && (
+                        <button
+                          type="button"
+                          className="pinned-action mono"
+                          style={isRef ? { color: "var(--accent)" } : undefined}
+                          onClick={() => setReferenceId(ir.id)}
+                          title="Use as 0 dB Delta Reference"
+                        >
+                          {isRef ? "REF" : "ref"}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="pinned-action"
+                        onClick={() => handleTogglePin(ir.id)}
+                        title="Unpin"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+              {pinnedIrs.length > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost"
+                  onClick={() => setPinnedIds([])}
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Main Visualizer Stage */}
+          <div className="canvas-stage">
+            {analyzerTab === "frequency" && (
+              <FrequencyCanvas
+                pinnedIrs={pinnedIrs}
+                focusedIr={focusedIr}
+                referenceId={referenceId}
+                deltaMode={deltaMode}
+                levelMatched={levelMatched}
+                smoothing={smoothing}
+                showBands={showBands}
+                stompFilter={stompFilter}
+              />
+            )}
+            {analyzerTab === "impulse" && (
+              <ImpulseCanvas pinnedIrs={pinnedIrs} focusedIr={focusedIr} />
+            )}
+            {analyzerTab === "tonemap" && (
+              <ToneMapCanvas
+                allItems={items}
+                filteredIds={filteredIdSet}
+                pinnedIds={pinnedIds}
+                focusedId={focusedId}
+                userMeta={userMeta}
+                xAxis={mapXAxis}
+                yAxis={mapYAxis}
+                colorBy={mapColorBy}
+                showGhosts={mapShowGhosts}
+                onFocusIr={(id) => setFocusedId(id)}
+                onTogglePin={handleTogglePin}
+              />
+            )}
+            {analyzerTab === "duplicates" && (
+              <DuplicatesPanel
+                items={items}
+                thresholdDb={dupThresholdDb}
+                onThresholdChange={setDupThresholdDb}
+                userMeta={userMeta}
+                onOverlayCluster={handleOverlayCluster}
+                onFocusIr={(id) => setFocusedId(id)}
+                onToggleShortlist={(id) =>
+                  handleUpdateUserMeta(id, {
+                    shortlisted: !(userMeta[id]?.shortlisted ?? false),
+                  })
+                }
+              />
+            )}
+          </div>
+
+          {/* StompStation PRO Lo Cut / Hi Cut Interactive Filter Preview */}
+          {analyzerTab === "frequency" && (
+            <div className="stomp-bar">
+              <div className="stomp-label">
+                <button
+                  type="button"
+                  className={`btn btn-sm ${stompFilter.enabled ? "btn-active" : ""}`}
+                  onClick={() =>
+                    setStompFilter((f) => ({ ...f, enabled: !f.enabled }))
+                  }
+                >
+                  {stompFilter.enabled ? "ON" : "OFF"}
+                </button>
+                <span>StompStation PRO Filter Preview</span>
+              </div>
+
+              <div className="slider-control">
+                <label htmlFor="lo-cut-slider">Lo Cut</label>
+                <input
+                  id="lo-cut-slider"
+                  type="range"
+                  min={20}
+                  max={1000}
+                  step={5}
+                  value={stompFilter.loCutHz}
+                  onChange={(e) =>
+                    setStompFilter((f) => ({
+                      ...f,
+                      enabled: true,
+                      loCutHz: Number(e.target.value),
+                    }))
+                  }
+                />
+                <span className="slider-val mono">{stompFilter.loCutHz} Hz</span>
+              </div>
+
+              <div className="slider-control">
+                <label htmlFor="hi-cut-slider">Hi Cut</label>
+                <input
+                  id="hi-cut-slider"
+                  type="range"
+                  min={2000}
+                  max={20000}
+                  step={100}
+                  value={stompFilter.hiCutHz}
+                  onChange={(e) =>
+                    setStompFilter((f) => ({
+                      ...f,
+                      enabled: true,
+                      hiCutHz: Number(e.target.value),
+                    }))
+                  }
+                />
+                <span className="slider-val mono">
+                  {(stompFilter.hiCutHz / 1000).toFixed(1)} kHz
+                </span>
+              </div>
+            </div>
+          )}
+
+          {statusMsg && (
+            <div
+              style={{
+                padding: "5px 14px",
+                fontSize: 11,
+                color: "var(--ink-muted)",
+                background: "#111418",
+                borderTop: "1px solid var(--border-subtle)",
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+              }}
+            >
+              <span>{statusMsg}</span>
+              <span className="mono">
+                {isTauriRuntime() ? "Rust DSP (Native)" : "Local Web DSP"}
+              </span>
+            </div>
+          )}
+        </section>
+
+        <InspectorPane
+          ir={focusedIr}
+          allItems={items}
+          userMeta={focusedIr ? userMeta[focusedIr.id] : undefined}
+          onUpdateUserMeta={handleUpdateUserMeta}
+          onFocusIr={(id) => setFocusedId(id)}
+          onComparePair={handleComparePair}
+        />
+      </main>
+
+      {/* Android / Mobile Bottom Tab Navigation */}
+      <nav className="mobile-nav" aria-label="Mobile Navigation">
+        <button
+          type="button"
+          className={`mobile-nav-btn ${mobileTab === "library" ? "active" : ""}`}
+          onClick={() => setMobileTab("library")}
+        >
+          Library ({items.length})
+        </button>
+        <button
+          type="button"
+          className={`mobile-nav-btn ${mobileTab === "analyzer" ? "active" : ""}`}
+          onClick={() => setMobileTab("analyzer")}
+        >
+          Analyzer ({pinnedIds.length})
+        </button>
+        <button
+          type="button"
+          className={`mobile-nav-btn ${mobileTab === "inspector" ? "active" : ""}`}
+          onClick={() => setMobileTab("inspector")}
+        >
+          Inspector
+        </button>
+      </nav>
+
+      {isDragging && (
+        <div className="drop-overlay">
+          <div className="drop-box">
+            <div style={{ fontSize: 16, fontWeight: 600, color: "var(--accent)" }}>
+              Drop .wav Impulse Responses to Analyze
+            </div>
+            <div style={{ marginTop: 6, color: "var(--ink-secondary)" }}>
+              Supports 16 / 24 / 32-bit PCM &amp; Float · 44.1 / 48 / 96 kHz · Mono &amp; Stereo
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

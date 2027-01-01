@@ -1,0 +1,7 @@
+[package]
+name = "cabscope-dsp"
+version = "0.1.0"
+edition = "2021"
+description = "Zero-dependency Rust DSP engine for guitar cabinet Impulse Response analysis"
+
+[dependencies]

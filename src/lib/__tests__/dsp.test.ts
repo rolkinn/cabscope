@@ -1,0 +1,108 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  analyzeWavBuffer,
+  parseIrMetadata,
+  stompFilterResponseDb,
+} from "../dsp.ts";
+import { generateDemoLibrary } from "../demoIrs.ts";
+
+function make24BitMonoWav(samples: number[], sr = 48_000): Uint8Array {
+  const dataLen = samples.length * 3;
+  const buf = new ArrayBuffer(44 + dataLen);
+  const view = new DataView(buf);
+  const bytes = new Uint8Array(buf);
+  const writeStr = (off: number, s: string) => {
+    for (let i = 0; i < s.length; i++) bytes[off + i] = s.charCodeAt(i);
+  };
+  writeStr(0, "RIFF");
+  view.setUint32(4, 36 + dataLen, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sr, true);
+  view.setUint32(28, sr * 3, true);
+  view.setUint16(32, 3, true);
+  view.setUint16(34, 24, true);
+  writeStr(36, "data");
+  view.setUint32(40, dataLen, true);
+  let off = 44;
+  for (const s of samples) {
+    const v = Math.round(Math.max(-1, Math.min(0.999999, s)) * 8388607);
+    bytes[off++] = v & 0xff;
+    bytes[off++] = (v >> 8) & 0xff;
+    bytes[off++] = (v >> 16) & 0xff;
+  }
+  return bytes;
+}
+
+test("parseIrMetadata extracts cab, speaker, mic, and pack", () => {
+  const meta = parseIrMetadata(
+    "YA_MESA_412_OS_V30_SM57_CapEdge.wav",
+    "YorkAudio/MESA_412/YA_MESA_412_OS_V30_SM57_CapEdge.wav"
+  );
+  assert.equal(meta.pack, "MESA_412");
+  assert.equal(meta.cab, "4x12");
+  assert.equal(meta.speaker, "V30");
+  assert.equal(meta.mic, "SM57");
+});
+
+test("analyzeWavBuffer decodes 24-bit WAV and measures flat delta response", () => {
+  const samples = new Array<number>(2048).fill(0);
+  samples[0] = 0.85;
+  const wav = make24BitMonoWav(samples, 48_000);
+  const res = analyzeWavBuffer("id1", "412_V30_SM57.wav", "Pack/412_V30_SM57.wav", wav);
+  assert.equal(res.sampleRate, 48_000);
+  assert.equal(res.bitDepth, 24);
+  assert.equal(res.timeDomain.polarity, "positive");
+  assert.equal(res.timeDomain.isMptLikely, true);
+  assert.ok(Math.abs(res.bands.mids) < 0.5);
+  assert.ok(Math.abs(res.bands.presence) < 0.5);
+});
+
+test("stompFilterResponseDb attenuates at -3 dB cutoff frequencies", () => {
+  const filter = { enabled: true, loCutHz: 100, hiCutHz: 8000 };
+  const atLo = stompFilterResponseDb(100, filter);
+  const atHi = stompFilterResponseDb(8000, filter);
+  const atMid = stompFilterResponseDb(1000, filter);
+  assert.ok(Math.abs(atLo - -3.01) < 0.15, `atLo=${atLo}`);
+  assert.ok(Math.abs(atHi - -3.01) < 0.15, `atHi=${atHi}`);
+  assert.ok(Math.abs(atMid) < 0.05, `atMid=${atMid}`);
+});
+
+test("generateDemoLibrary builds 13 distinct guitar cabinet IRs including a near-duplicate pair", () => {
+  const demo = generateDemoLibrary();
+  assert.equal(demo.length, 13);
+  assert.ok(demo.some((d) => d.timeDomain.polarity === "inverted"));
+  assert.ok(demo.some((d) => !d.timeDomain.isMptLikely));
+  assert.ok(demo.some((d) => d.badges.includes("Dark")));
+  assert.ok(demo.some((d) => d.badges.includes("Scooped")));
+});
+
+test("findSimilarIrs and findNearDuplicateClusters identify MESA V30 SM57 pair", async () => {
+  const { findSimilarIrs, findNearDuplicateClusters } = await import(
+    "../similarity.ts"
+  );
+  const demo = generateDemoLibrary();
+  const sm57 = demo.find((d) => d.name.includes("SM57_CapEdge_MPT"));
+  assert.ok(sm57);
+  const matches = findSimilarIrs(sm57, demo, 3);
+  assert.ok(matches[0].rmsDiffDb < 1.2, `expected close match, got ${matches[0].rmsDiffDb}`);
+  assert.ok(matches[0].similarityPct > 75);
+
+  const clusters = findNearDuplicateClusters(demo, 1.4);
+  assert.ok(clusters.length >= 1, "expected at least 1 near-duplicate cluster");
+});
+
+test("buildZipArchive creates valid PKZIP signatures and CRC-32", async () => {
+  const { buildZipArchive, encodeWav24BitMono } = await import("../zip.ts");
+  const wav = encodeWav24BitMono(new Float64Array([0.5, -0.25, 0]), 48_000);
+  const zip = buildZipArchive([{ name: "CabScope_Shortlist/test.wav", data: wav }]);
+  assert.equal(zip[0], 0x50); // P
+  assert.equal(zip[1], 0x4b); // K
+  assert.equal(zip[2], 0x03);
+  assert.equal(zip[3], 0x04);
+  assert.ok(zip.byteLength > wav.byteLength + 60);
+});

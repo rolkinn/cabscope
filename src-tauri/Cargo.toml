@@ -1,0 +1,21 @@
+[package]
+name = "cabscope"
+version = "0.1.0"
+description = "CabScope — Visual Impulse Response Library Analyzer for Desktop & Android"
+authors = ["CabScope"]
+edition = "2021"
+
+[lib]
+name = "cabscope_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+cabscope-dsp = { path = "crates/cabscope-dsp" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"
