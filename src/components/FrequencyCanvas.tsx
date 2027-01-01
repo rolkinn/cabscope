@@ -29,7 +29,11 @@ const FREQ_TICKS_WIDE = [30, 50, 100, 200, 400, 800, 1000, 2000, 4000, 8000, 160
 const FREQ_TICKS_NARROW = [30, 60, 100, 200, 500, 1000, 2000, 4000, 8000, 16000];
 
 function formatHz(hz: number): string {
-  return hz >= 1000 ? `${(hz / 1000).toFixed(hz >= 10000 ? 0 : 1)}k` : `${Math.round(hz)}`;
+  if (hz >= 1000) {
+    const k = hz / 1000;
+    return `${Number.isInteger(k) ? k : Number(k.toFixed(1))}k`;
+  }
+  return `${Math.round(hz)}`;
 }
 
 export const FrequencyCanvas: React.FC<FrequencyCanvasProps> = ({
