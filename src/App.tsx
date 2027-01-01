@@ -73,7 +73,6 @@ export function App() {
   const [smoothing, setSmoothing] = useState<SmoothingMode>("oct6");
   const [deltaMode, setDeltaMode] = useState(false);
   const [levelMatched, setLevelMatched] = useState(true);
-  const [showBands, setShowBands] = useState(true);
   const [stompFilter, setStompFilter] = useState<StompFilterSettings>({
     enabled: false,
     loCutHz: 80,
@@ -800,13 +799,6 @@ export function App() {
                   >
                     Level Match
                   </button>
-                  <button
-                    type="button"
-                    className={`btn btn-sm ${showBands ? "btn-active" : ""}`}
-                    onClick={() => setShowBands((v) => !v)}
-                  >
-                    Bands
-                  </button>
                 </>
               )}
               <button
@@ -888,7 +880,11 @@ export function App() {
           )}
 
           {/* Main Visualizer Stage */}
-          <div className="canvas-stage">
+          <div
+            className={`canvas-stage ${
+              analyzerTab === "tonemap" ? "canvas-stage-tonemap" : ""
+            }`}
+          >
             {analyzerTab === "frequency" && (
               <FrequencyCanvas
                 pinnedIrs={pinnedIrs}
@@ -897,7 +893,6 @@ export function App() {
                 deltaMode={deltaMode}
                 levelMatched={levelMatched}
                 smoothing={smoothing}
-                showBands={showBands}
                 stompFilter={stompFilter}
               />
             )}
@@ -935,7 +930,7 @@ export function App() {
             )}
           </div>
 
-          {/* StompStation PRO Lo Cut / Hi Cut Interactive Filter Preview */}
+          {/* Hi/Lo Cut Interactive Filter Preview */}
           {analyzerTab === "frequency" && (
             <div className="stomp-bar">
               <div className="stomp-label">
@@ -948,7 +943,7 @@ export function App() {
                 >
                   {stompFilter.enabled ? "ON" : "OFF"}
                 </button>
-                <span>StompStation PRO Filter Preview</span>
+                <span>Preview Hi/Lo Cut filter</span>
               </div>
 
               <div className="slider-control">

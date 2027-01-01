@@ -19,6 +19,15 @@ export const GUITAR_BANDS = [
   { key: "fizz", label: "Fizz", lo: 4500, hi: 10000, hint: "Air vs. high-gain fizz" },
 ] as const;
 
+export const FREQUENCY_BAND_GUIDES = [
+  { key: "sub", label: "Sub", lo: 0, hi: 60 },
+  { key: "bass", label: "Bass", lo: 60, hi: 250 },
+  { key: "mids", label: "Mids", lo: 250, hi: 2000 },
+  { key: "pres", label: "Pres", lo: 2000, hi: 6000 },
+  { key: "highs", label: "Highs", lo: 6000, hi: 10000 },
+  { key: "air", label: "Air", lo: 10000, hi: 20000 },
+] as const;
+
 export const TRACE_COLORS = [
   "#e59a3c", // Warm Amber
   "#4cc2e0", // Studio Cyan

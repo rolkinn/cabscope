@@ -176,79 +176,97 @@ export const ToneMapCanvas: React.FC<ToneMapCanvasProps> = ({
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const { w, h } = size;
-    const padL = 36;
-    const padR = 20;
-    const padT = 24;
-    const padB = 30;
-    const plotW = Math.max(20, w - padL - padR);
-    const plotH = Math.max(20, h - padT - padB);
+    const padB = 22;
+    const plotH = Math.max(20, h - padB);
+    const dotPadX = 12;
+    const dotPadY = 12;
 
-    const xToPx = (v: number) => padL + ((v + 1) * 0.5) * plotW;
-    const yToPx = (v: number) => padT + ((1 - v) * 0.5) * plotH;
+    const xToPx = (v: number) =>
+      dotPadX + ((v + 1) * 0.5) * Math.max(10, w - dotPadX * 2);
+    const yToPx = (v: number) =>
+      dotPadY + ((1 - v) * 0.5) * Math.max(10, plotH - dotPadY * 2);
 
     ctx.fillStyle = "#0d0f12";
     ctx.fillRect(0, 0, w, h);
 
-    // Subtle quadrant shading
+    // Subtle edge-to-edge quadrant shading
     const cx = xToPx(0);
     const cy = yToPx(0);
-    ctx.fillStyle = "rgba(255,255,255,0.012)";
-    ctx.fillRect(padL, padT, cx - padL, cy - padT);
-    ctx.fillRect(cx, cy, padL + plotW - cx, padT + plotH - cy);
+    ctx.fillStyle = "rgba(255,255,255,0.016)";
+    ctx.fillRect(0, 0, cx, cy);
+    ctx.fillRect(cx, cy, w - cx, plotH - cy);
 
-    // Gridlines
+    // Edge-to-edge gridlines
     ctx.lineWidth = 1;
     for (const t of [-0.5, 0, 0.5]) {
       const gx = Math.round(xToPx(t)) + 0.5;
       const gy = Math.round(yToPx(t)) + 0.5;
       ctx.strokeStyle = t === 0 ? "rgba(255,255,255,0.18)" : "rgba(255,255,255,0.05)";
       ctx.beginPath();
-      ctx.moveTo(gx, padT);
-      ctx.lineTo(gx, padT + plotH);
+      ctx.moveTo(gx, 0);
+      ctx.lineTo(gx, plotH);
       ctx.stroke();
 
       ctx.beginPath();
-      ctx.moveTo(padL, gy);
-      ctx.lineTo(padL + plotW, gy);
+      ctx.moveTo(0, gy);
+      ctx.lineTo(w, gy);
       ctx.stroke();
     }
 
-    ctx.strokeStyle = "rgba(255,255,255,0.09)";
-    ctx.strokeRect(padL + 0.5, padT + 0.5, plotW, plotH);
+    // Subtle hairline separating plot from X-axis label strip
+    ctx.strokeStyle = "rgba(255,255,255,0.08)";
+    ctx.beginPath();
+    ctx.moveTo(0, plotH + 0.5);
+    ctx.lineTo(w, plotH + 0.5);
+    ctx.stroke();
 
     // Quadrant Labels
     const xMeta = axisLabels(xAxis);
     const yMeta = axisLabels(yAxis);
+    const tlLabel = `${xMeta.low.toUpperCase()} · ${yMeta.high.toUpperCase()}`;
+    const trLabel = `${xMeta.high.toUpperCase()} · ${yMeta.high.toUpperCase()}`;
+    const blLabel = `${xMeta.low.toUpperCase()} · ${yMeta.low.toUpperCase()}`;
+    const brLabel = `${xMeta.high.toUpperCase()} · ${yMeta.low.toUpperCase()}`;
+
     ctx.font = '600 10px "Inter", sans-serif';
-    ctx.fillStyle = "rgba(154, 163, 176, 0.55)";
+    ctx.fillStyle = "rgba(154, 163, 176, 0.58)";
     ctx.textBaseline = "top";
     ctx.textAlign = "left";
-    ctx.fillText(`${xMeta.low.toUpperCase()} · ${yMeta.high.toUpperCase()}`, padL + 8, padT + 7);
+    ctx.fillText(tlLabel, 8, 6);
     ctx.textAlign = "right";
-    ctx.fillText(`${xMeta.high.toUpperCase()} · ${yMeta.high.toUpperCase()}`, padL + plotW - 8, padT + 7);
+    ctx.fillText(trLabel, w - 8, 6);
     ctx.textBaseline = "bottom";
     ctx.textAlign = "left";
-    ctx.fillText(`${xMeta.low.toUpperCase()} · ${yMeta.low.toUpperCase()}`, padL + 8, padT + plotH - 7);
+    ctx.fillText(blLabel, 8, plotH - 6);
     ctx.textAlign = "right";
-    ctx.fillText(`${xMeta.high.toUpperCase()} · ${yMeta.low.toUpperCase()}`, padL + plotW - 8, padT + plotH - 7);
+    ctx.fillText(brLabel, w - 8, plotH - 6);
 
-    // Axis end labels
-    ctx.font = '500 11px "Inter", sans-serif';
+    // Top-center Y-axis title when it fits cleanly between corner labels
+    const yTitle = `↑ ${yMeta.title}`;
+    const tlW = ctx.measureText(tlLabel).width;
+    const trW = ctx.measureText(trLabel).width;
+    ctx.font = '500 10.5px "Inter", sans-serif';
+    const ytW = ctx.measureText(yTitle).width;
+    if (tlW + trW + ytW + 32 < w) {
+      ctx.fillStyle = "#b8c1ce";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      ctx.fillText(yTitle, w * 0.5, 5);
+    }
+
+    // Compact bottom X-axis strip
+    ctx.font = '500 10.5px "Inter", sans-serif';
     ctx.fillStyle = "#8a94a4";
     ctx.textAlign = "left";
-    ctx.textBaseline = "top";
-    ctx.fillText(`← ${xMeta.low}`, padL, padT + plotH + 9);
+    ctx.textBaseline = "middle";
+    const axisY = plotH + padB * 0.5;
+    ctx.fillText(`← ${xMeta.low}`, 8, axisY);
     ctx.textAlign = "center";
     ctx.fillStyle = "#b8c1ce";
-    ctx.fillText(xMeta.title, padL + plotW * 0.5, padT + plotH + 9);
+    ctx.fillText(xMeta.title, w * 0.5, axisY);
     ctx.textAlign = "right";
     ctx.fillStyle = "#8a94a4";
-    ctx.fillText(`${xMeta.high} →`, padL + plotW, padT + plotH + 9);
-
-    ctx.textAlign = "left";
-    ctx.textBaseline = "alphabetic";
-    ctx.fillStyle = "#b8c1ce";
-    ctx.fillText(`↑ ${yMeta.title}`, padL, 16);
+    ctx.fillText(`${xMeta.high} →`, w - 8, axisY);
 
     const pts: Array<{ id: string; x: number; y: number; active: boolean }> = [];
     const hoveredIr = hoveredId ? byId.get(hoveredId) ?? null : null;
@@ -323,8 +341,8 @@ export const ToneMapCanvas: React.FC<ToneMapCanvasProps> = ({
         ctx.font = '500 11px "Inter", sans-serif';
         const tw = ctx.measureText(shortName).width + 16;
         const th = 24;
-        const bx = pt.x + 12 + tw > padL + plotW ? pt.x - tw - 12 : pt.x + 12;
-        const by = Math.max(padT + 4, Math.min(padT + plotH - th - 4, pt.y - th * 0.5));
+        const bx = pt.x + 12 + tw > w - 4 ? pt.x - tw - 12 : pt.x + 12;
+        const by = Math.max(4, Math.min(plotH - th - 4, pt.y - th * 0.5));
         ctx.fillStyle = "rgba(16, 19, 24, 0.94)";
         ctx.strokeStyle = "#3a4352";
         ctx.lineWidth = 1;
@@ -502,8 +520,8 @@ export const ToneMapCanvas: React.FC<ToneMapCanvasProps> = ({
     <div className="tonemap-layout">
       <div
         ref={wrapRef}
-        className="canvas-wrap"
-        style={{ cursor: hoveredId ? "pointer" : "crosshair", minHeight: 190 }}
+        className="tonemap-canvas-wrap"
+        style={{ cursor: hoveredId ? "pointer" : "crosshair" }}
         onPointerMove={(e) => {
           if (e.pointerType === "mouse") {
             setHoveredId(hitTest(e.clientX, e.clientY));

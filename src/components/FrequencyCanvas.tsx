@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   computeFrequencyYRange,
-  GUITAR_BANDS,
+  FREQUENCY_BAND_GUIDES,
   MAX_FREQ_HZ,
   MIN_FREQ_HZ,
   selectCurve,
@@ -21,7 +21,6 @@ interface FrequencyCanvasProps {
   deltaMode: boolean;
   levelMatched: boolean;
   smoothing: SmoothingMode;
-  showBands: boolean;
   stompFilter: StompFilterSettings;
 }
 
@@ -43,7 +42,6 @@ export const FrequencyCanvas: React.FC<FrequencyCanvasProps> = ({
   deltaMode,
   levelMatched,
   smoothing,
-  showBands,
   stompFilter,
 }) => {
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -78,7 +76,7 @@ export const FrequencyCanvas: React.FC<FrequencyCanvasProps> = ({
 
     const padL = 46;
     const padR = 16;
-    const padT = showBands ? 28 : 14;
+    const padT = 28;
     const padB = 28;
     const plotW = Math.max(10, w - padL - padR);
     const plotH = Math.max(10, h - padT - padB);
@@ -141,22 +139,45 @@ export const FrequencyCanvas: React.FC<FrequencyCanvasProps> = ({
     ctx.fillStyle = "#0d0f12";
     ctx.fillRect(0, 0, w, h);
 
-    // Guitar Band Guide Shading
-    if (showBands) {
-      GUITAR_BANDS.forEach((band, idx) => {
-        const x0 = freqToX(band.lo);
-        const x1 = freqToX(band.hi);
-        ctx.fillStyle = idx % 2 === 0 ? "rgba(255,255,255,0.018)" : "rgba(255,255,255,0.006)";
-        ctx.fillRect(x0, padT, x1 - x0, plotH);
+    // Frequency Band Guide Alternating Shaded Sections
+    ctx.font = w < 460 ? '600 8.5px "Inter", sans-serif' : '600 10px "Inter", sans-serif';
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    FREQUENCY_BAND_GUIDES.forEach((band, idx) => {
+      const x0 = band.lo <= MIN_FREQ_HZ ? padL : freqToX(band.lo);
+      const x1 = freqToX(band.hi);
+      const bandW = x1 - x0;
 
-        ctx.fillStyle = "#7a8494";
-        ctx.font = '600 10px "Inter", sans-serif';
-        ctx.textAlign = "center";
-        if (x1 - x0 > 38) {
-          ctx.fillText(band.label.toUpperCase(), (x0 + x1) * 0.5, 17);
-        }
-      });
-    }
+      if (idx % 2 === 0) {
+        ctx.fillStyle = "rgba(255, 255, 255, 0.045)";
+        ctx.fillRect(x0, padT, bandW, plotH);
+        ctx.fillStyle = "rgba(255, 255, 255, 0.025)";
+        ctx.fillRect(x0, 0, bandW, padT);
+      }
+
+      if (idx > 0) {
+        const bx = Math.round(x0) + 0.5;
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.085)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(bx, 0);
+        ctx.lineTo(bx, padT + plotH);
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = idx % 2 === 0 ? "#95a0b0" : "#778292";
+      if (bandW >= 18) {
+        ctx.fillText(band.label.toUpperCase(), (x0 + x1) * 0.5, padT * 0.5);
+      }
+    });
+
+    // Subtle divider below band header strip
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(padL, padT + 0.5);
+    ctx.lineTo(padL + plotW, padT + 0.5);
+    ctx.stroke();
 
     // StompStation PRO Lo Cut / Hi Cut Shaded Cut Zones
     if (stompFilter.enabled) {
@@ -340,7 +361,6 @@ export const FrequencyCanvas: React.FC<FrequencyCanvasProps> = ({
     deltaMode,
     levelMatched,
     smoothing,
-    showBands,
     stompFilter,
     hoverX,
   ]);

@@ -152,3 +152,18 @@ test("mergeLibraryItems replaces demo pack on first real load and appends cleanl
   assert.equal(second.addedCount, 1);
   assert.equal(second.merged.length, 2);
 });
+
+test("FREQUENCY_BAND_GUIDES defines the 6 contiguous frequency band sections", async () => {
+  const { FREQUENCY_BAND_GUIDES } = await import("../dsp.ts");
+  assert.deepEqual(
+    FREQUENCY_BAND_GUIDES.map((b) => [b.label, b.lo, b.hi]),
+    [
+      ["Sub", 0, 60],
+      ["Bass", 60, 250],
+      ["Mids", 250, 2000],
+      ["Pres", 2000, 6000],
+      ["Highs", 6000, 10000],
+      ["Air", 10000, 20000],
+    ]
+  );
+});
