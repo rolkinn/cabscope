@@ -80,6 +80,81 @@ export function selectCurve(ir: IrAnalysis, mode: SmoothingMode): number[] {
   }
 }
 
+export interface FrequencyYRange {
+  minDb: number;
+  maxDb: number;
+  dbStep: number;
+}
+
+/**
+ * Computes clean 6/12 dB-aligned Y-axis bounds so the full frequency spectrum
+ * remains visible whether Level Match is off (raw absolute FFT dB), on, or in Delta mode.
+ */
+export function computeFrequencyYRange(params: {
+  curves: number[][];
+  freqs: number[];
+  deltaMode: boolean;
+  levelMatched: boolean;
+}): FrequencyYRange {
+  const { curves, freqs, deltaMode, levelMatched } = params;
+
+  if (curves.length === 0) {
+    if (deltaMode) return { minDb: -18, maxDb: 18, dbStep: 6 };
+    if (levelMatched) return { minDb: -30, maxDb: 18, dbStep: 6 };
+    return { minDb: -48, maxDb: 18, dbStep: 6 };
+  }
+
+  let peakDb = -Infinity;
+  let coreMinDb = Infinity;
+  let maxAbsDelta = 0;
+
+  for (const curve of curves) {
+    const n = Math.min(curve.length, freqs.length);
+    for (let i = 0; i < n; i++) {
+      const v = curve[i];
+      if (!Number.isFinite(v)) continue;
+      const f = freqs[i];
+      if (v > peakDb) peakDb = v;
+      if (f >= 30 && f <= 18_000) {
+        if (v < coreMinDb) coreMinDb = v;
+        const absV = Math.abs(v);
+        if (absV > maxAbsDelta) maxAbsDelta = absV;
+      }
+    }
+  }
+
+  if (!Number.isFinite(peakDb)) {
+    return { minDb: -48, maxDb: 18, dbStep: 6 };
+  }
+
+  if (deltaMode) {
+    const bound = Math.min(
+      48,
+      Math.max(18, Math.ceil((maxAbsDelta + 3) / 6) * 6)
+    );
+    return { minDb: -bound, maxDb: bound, dbStep: bound > 30 ? 12 : 6 };
+  }
+
+  if (levelMatched) {
+    const maxDb = Math.max(18, Math.ceil((peakDb + 3) / 6) * 6);
+    const boundedFloor = Math.max(coreMinDb - 3, maxDb - 66);
+    const minDb = Math.min(-30, Math.floor(boundedFloor / 6) * 6);
+    const span = maxDb - minDb;
+    return { minDb, maxDb, dbStep: span > 66 ? 12 : 6 };
+  }
+
+  // Level Match OFF: dynamically frame the entire raw spectrum (loud or quiet IRs)
+  // while preventing -120 dB digital silence floor bins from squashing the curve.
+  const maxDb = Math.ceil((peakDb + 4) / 6) * 6;
+  const effectiveFloor = Math.max(coreMinDb - 4, peakDb - 66);
+  let minDb = Math.floor(effectiveFloor / 6) * 6;
+  if (maxDb - minDb < 48) {
+    minDb = maxDb - 48;
+  }
+  const span = maxDb - minDb;
+  return { minDb, maxDb, dbStep: span > 66 ? 12 : 6 };
+}
+
 export function parseIrMetadata(
   fileName: string,
   relativePath: string

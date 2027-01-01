@@ -106,3 +106,30 @@ test("buildZipArchive creates valid PKZIP signatures and CRC-32", async () => {
   assert.equal(zip[3], 0x04);
   assert.ok(zip.byteLength > wav.byteLength + 60);
 });
+
+test("computeFrequencyYRange frames loud and quiet un-matched IRs without clipping", async () => {
+  const { computeFrequencyYRange, logFrequencyGrid } = await import("../dsp.ts");
+  const freqs = logFrequencyGrid(20, 20000, 64);
+
+  // Loud raw IR peaking at +26 dB with -110 dB sub-bass silence floor
+  const loud = freqs.map((f) => (f < 40 ? -110 : f > 200 && f < 3000 ? 26 : -10));
+  const loudRange = computeFrequencyYRange({
+    curves: [loud],
+    freqs,
+    deltaMode: false,
+    levelMatched: false,
+  });
+  assert.ok(loudRange.maxDb >= 30, `expected maxDb >= 30, got ${loudRange.maxDb}`);
+  assert.ok(loudRange.minDb >= -48, `expected silence floor not to crush scale, got ${loudRange.minDb}`);
+
+  // Quiet raw IR peaking at -22 dB down to -72 dB
+  const quiet = freqs.map((f) => (f > 100 && f < 4000 ? -22 : -72));
+  const quietRange = computeFrequencyYRange({
+    curves: [quiet],
+    freqs,
+    deltaMode: false,
+    levelMatched: false,
+  });
+  assert.ok(quietRange.maxDb >= -18 && quietRange.maxDb <= 0, `maxDb=${quietRange.maxDb}`);
+  assert.ok(quietRange.minDb <= -72, `minDb=${quietRange.minDb}`);
+});

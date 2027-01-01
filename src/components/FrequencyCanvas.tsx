@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
+  computeFrequencyYRange,
   GUITAR_BANDS,
   MAX_FREQ_HZ,
   MIN_FREQ_HZ,
@@ -24,7 +25,8 @@ interface FrequencyCanvasProps {
   stompFilter: StompFilterSettings;
 }
 
-const FREQ_TICKS = [30, 50, 100, 200, 400, 800, 1000, 2000, 4000, 8000, 16000];
+const FREQ_TICKS_WIDE = [30, 50, 100, 200, 400, 800, 1000, 2000, 4000, 8000, 16000];
+const FREQ_TICKS_NARROW = [30, 60, 100, 200, 500, 1000, 2000, 4000, 8000, 16000];
 
 function formatHz(hz: number): string {
   return hz >= 1000 ? `${(hz / 1000).toFixed(hz >= 10000 ? 0 : 1)}k` : `${Math.round(hz)}`;
@@ -84,8 +86,50 @@ export const FrequencyCanvas: React.FC<FrequencyCanvasProps> = ({
     const xToFreq = (x: number) =>
       Math.pow(10, logMin + ((x - padL) / plotW) * (logMax - logMin));
 
-    const minDb = deltaMode ? -18 : levelMatched ? -30 : -48;
-    const maxDb = deltaMode ? 18 : levelMatched ? 18 : 12;
+    // Build list of curves first so Y-axis auto-ranges cleanly to the visible spectrum
+    const traces: Array<{ ir: IrAnalysis; color: string; isPreview: boolean }> =
+      pinnedIrs.map((ir, idx) => ({
+        ir,
+        color: TRACE_COLORS[idx % TRACE_COLORS.length],
+        isPreview: false,
+      }));
+    if (focusedIr && !pinnedIrs.some((p) => p.id === focusedIr.id)) {
+      traces.push({ ir: focusedIr, color: "#9aa3b0", isPreview: true });
+    }
+
+    const refIr =
+      deltaMode
+        ? pinnedIrs.find((p) => p.id === referenceId) ?? pinnedIrs[0] ?? focusedIr
+        : null;
+    const refCurve = refIr ? selectCurve(refIr, smoothing) : null;
+    const refNorm = refIr ? refIr.curves.normRefDb : 0;
+
+    // Helper to compute plotted dB value at index i
+    const getValDb = (ir: IrAnalysis, idx: number): number => {
+      const rawCurve = selectCurve(ir, smoothing);
+      const f = ir.curves.freqs[idx];
+      let v = rawCurve[idx];
+      if (levelMatched) {
+        v -= ir.curves.normRefDb;
+      }
+      if (deltaMode && refIr && refCurve) {
+        let rv = refCurve[idx];
+        if (levelMatched) rv -= refNorm;
+        return v - rv;
+      }
+      return v + stompFilterResponseDb(f, stompFilter);
+    };
+
+    const plottedCurves = traces.map((t) =>
+      t.ir.curves.freqs.map((_, i) => getValDb(t.ir, i))
+    );
+    const { minDb, maxDb, dbStep } = computeFrequencyYRange({
+      curves: plottedCurves,
+      freqs: traces[0]?.ir.curves.freqs ?? [],
+      deltaMode,
+      levelMatched,
+    });
+
     const dbToY = (db: number) =>
       padT + ((maxDb - db) / (maxDb - minDb)) * plotH;
 
@@ -139,7 +183,6 @@ export const FrequencyCanvas: React.FC<FrequencyCanvasProps> = ({
     }
 
     // Horizontal dB Gridlines
-    const dbStep = 6;
     ctx.font = '10.5px "JetBrains Mono", monospace';
     ctx.textAlign = "right";
     ctx.textBaseline = "middle";
@@ -157,9 +200,10 @@ export const FrequencyCanvas: React.FC<FrequencyCanvasProps> = ({
     }
 
     // Vertical Frequency Gridlines
+    const freqTicks = w < 460 ? FREQ_TICKS_NARROW : FREQ_TICKS_WIDE;
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
-    for (const f of FREQ_TICKS) {
+    for (const f of freqTicks) {
       const x = Math.round(freqToX(f)) + 0.5;
       ctx.strokeStyle = "rgba(255,255,255,0.06)";
       ctx.beginPath();
@@ -171,40 +215,6 @@ export const FrequencyCanvas: React.FC<FrequencyCanvasProps> = ({
       ctx.fillText(formatHz(f), x, padT + plotH + 8);
     }
 
-    // Build list of curves to plot
-    const traces: Array<{ ir: IrAnalysis; color: string; isPreview: boolean }> =
-      pinnedIrs.map((ir, idx) => ({
-        ir,
-        color: TRACE_COLORS[idx % TRACE_COLORS.length],
-        isPreview: false,
-      }));
-    if (focusedIr && !pinnedIrs.some((p) => p.id === focusedIr.id)) {
-      traces.push({ ir: focusedIr, color: "#9aa3b0", isPreview: true });
-    }
-
-    const refIr =
-      deltaMode
-        ? pinnedIrs.find((p) => p.id === referenceId) ?? pinnedIrs[0] ?? focusedIr
-        : null;
-    const refCurve = refIr ? selectCurve(refIr, smoothing) : null;
-    const refNorm = refIr ? refIr.curves.normRefDb : 0;
-
-    // Helper to compute plotted dB value at index i
-    const getValDb = (ir: IrAnalysis, idx: number): number => {
-      const rawCurve = selectCurve(ir, smoothing);
-      const f = ir.curves.freqs[idx];
-      let v = rawCurve[idx];
-      if (levelMatched) {
-        v -= ir.curves.normRefDb;
-      }
-      if (deltaMode && refIr && refCurve) {
-        let rv = refCurve[idx];
-        if (levelMatched) rv -= refNorm;
-        return v - rv;
-      }
-      return v + stompFilterResponseDb(f, stompFilter);
-    };
-
     // Clip to plot area before drawing traces
     ctx.save();
     ctx.beginPath();
@@ -214,10 +224,11 @@ export const FrequencyCanvas: React.FC<FrequencyCanvasProps> = ({
     traces.forEach((trace, tIdx) => {
       const { ir, color, isPreview } = trace;
       const freqs = ir.curves.freqs;
+      const vals = plottedCurves[tIdx];
       ctx.beginPath();
       for (let i = 0; i < freqs.length; i++) {
         const x = freqToX(freqs[i]);
-        const y = dbToY(getValDb(ir, i));
+        const y = dbToY(vals[i]);
         if (i === 0) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);
       }
