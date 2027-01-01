@@ -52,9 +52,9 @@ function axisValue(ir: IrAnalysis, axis: ToneMapAxis): number {
 function axisLabels(axis: ToneMapAxis): { low: string; high: string; title: string } {
   switch (axis) {
     case "brightness":
-      return { low: "Dark / Warm", high: "Bright / Fizzy", title: "Brightness" };
+      return { low: "Dark", high: "Bright", title: "Brightness" };
     case "mids":
-      return { low: "Scooped", high: "Mid-Forward", title: "Mid Contour" };
+      return { low: "Scooped", high: "Pushed", title: "Mid Contour" };
     case "tightness":
       return { low: "Boomy Low", high: "Tight Low", title: "Low-End Tightness" };
     case "centroid":

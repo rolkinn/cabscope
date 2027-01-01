@@ -253,7 +253,7 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
           <div className="balance-item">
             <div className="balance-labels">
               <span>Dark</span>
-              <span>Bright / Fizzy</span>
+              <span>Bright</span>
             </div>
             <div className="balance-track">
               <div className="balance-marker" style={{ left: pct(ir.brightnessIndex) }} />
@@ -263,7 +263,7 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
           <div className="balance-item">
             <div className="balance-labels">
               <span>Scooped</span>
-              <span>Mid-Forward</span>
+              <span>Pushed</span>
             </div>
             <div className="balance-track">
               <div className="balance-marker" style={{ left: pct(ir.midContourIndex) }} />
@@ -273,7 +273,7 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
           <div className="balance-item">
             <div className="balance-labels">
               <span>Boomy</span>
-              <span>Tight Low-End</span>
+              <span>Tight</span>
             </div>
             <div className="balance-track">
               <div className="balance-marker" style={{ left: pct(ir.tightnessIndex) }} />
