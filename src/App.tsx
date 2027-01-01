@@ -19,6 +19,11 @@ import {
   pickAndScanTauriFolder,
 } from "./lib/fileSource.ts";
 import {
+  resolveMobileTabSwipe,
+  shouldIgnoreSwipeTarget,
+  type MobileTab,
+} from "./lib/mobileSwipe.ts";
+import {
   createLibrarySnapshot,
   DEFAULT_USER_META,
   loadLibraryCache,
@@ -36,7 +41,6 @@ import type {
 } from "./lib/types.ts";
 
 type AnalyzerTab = "frequency" | "impulse" | "tonemap" | "duplicates";
-type MobileTab = "library" | "analyzer" | "inspector";
 
 const INITIAL_DEMO_IRS = generateDemoLibrary();
 
@@ -99,6 +103,9 @@ export function App() {
   const filesInputRef = useRef<HTMLInputElement>(null);
   const snapshotInputRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const swipeStartRef = useRef<{ x: number; y: number; time: number } | null>(
+    null
+  );
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -636,6 +643,42 @@ export function App() {
         className={`workbench tab-${mobileTab} ${
           tabletInspectorOpen ? "show-inspector" : ""
         }`}
+        onTouchStart={(e) => {
+          if (window.innerWidth >= 760) return;
+          if (e.touches.length !== 1 || shouldIgnoreSwipeTarget(e.target)) {
+            swipeStartRef.current = null;
+            return;
+          }
+          const t = e.touches[0];
+          swipeStartRef.current = {
+            x: t.clientX,
+            y: t.clientY,
+            time: Date.now(),
+          };
+        }}
+        onTouchMove={(e) => {
+          if (e.touches.length !== 1) {
+            swipeStartRef.current = null;
+          }
+        }}
+        onTouchCancel={() => {
+          swipeStartRef.current = null;
+        }}
+        onTouchEnd={(e) => {
+          const start = swipeStartRef.current;
+          swipeStartRef.current = null;
+          if (!start || window.innerWidth >= 760) return;
+          const t = e.changedTouches[0];
+          if (!t) return;
+          const nextTab = resolveMobileTabSwipe(mobileTab, {
+            dx: t.clientX - start.x,
+            dy: t.clientY - start.y,
+            durationMs: Date.now() - start.time,
+          });
+          if (nextTab !== mobileTab) {
+            setMobileTab(nextTab);
+          }
+        }}
       >
         <LibraryPane
           items={items}
@@ -1012,17 +1055,17 @@ export function App() {
         </button>
         <button
           type="button"
-          className={`mobile-nav-btn ${mobileTab === "analyzer" ? "active" : ""}`}
-          onClick={() => setMobileTab("analyzer")}
-        >
-          Analyzer ({pinnedIds.length})
-        </button>
-        <button
-          type="button"
           className={`mobile-nav-btn ${mobileTab === "inspector" ? "active" : ""}`}
           onClick={() => setMobileTab("inspector")}
         >
           Inspector
+        </button>
+        <button
+          type="button"
+          className={`mobile-nav-btn ${mobileTab === "analyzer" ? "active" : ""}`}
+          onClick={() => setMobileTab("analyzer")}
+        >
+          Analyzer ({pinnedIds.length})
         </button>
       </nav>
 

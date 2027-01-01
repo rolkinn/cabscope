@@ -167,3 +167,50 @@ test("FREQUENCY_BAND_GUIDES defines the 6 contiguous frequency band sections", a
     ]
   );
 });
+
+test("resolveMobileTabSwipe switches across Library -> Inspector -> Analyzer and ignores vertical scrolls", async () => {
+  const { MOBILE_TAB_ORDER, resolveMobileTabSwipe } = await import(
+    "../mobileSwipe.ts"
+  );
+  assert.deepEqual(MOBILE_TAB_ORDER, ["library", "inspector", "analyzer"]);
+
+  // Swipe left advances right
+  assert.equal(
+    resolveMobileTabSwipe("library", { dx: -90, dy: 10, durationMs: 220 }),
+    "inspector"
+  );
+  assert.equal(
+    resolveMobileTabSwipe("inspector", { dx: -90, dy: -12, durationMs: 240 }),
+    "analyzer"
+  );
+  // Clamps at right edge
+  assert.equal(
+    resolveMobileTabSwipe("analyzer", { dx: -90, dy: 5, durationMs: 200 }),
+    "analyzer"
+  );
+
+  // Swipe right moves left
+  assert.equal(
+    resolveMobileTabSwipe("analyzer", { dx: 85, dy: 8, durationMs: 210 }),
+    "inspector"
+  );
+  assert.equal(
+    resolveMobileTabSwipe("inspector", { dx: 85, dy: -10, durationMs: 210 }),
+    "library"
+  );
+  // Clamps at left edge
+  assert.equal(
+    resolveMobileTabSwipe("library", { dx: 85, dy: 0, durationMs: 210 }),
+    "library"
+  );
+
+  // Vertical scroll or short nudge does not switch tabs
+  assert.equal(
+    resolveMobileTabSwipe("inspector", { dx: -30, dy: 5, durationMs: 180 }),
+    "inspector"
+  );
+  assert.equal(
+    resolveMobileTabSwipe("inspector", { dx: -80, dy: 90, durationMs: 220 }),
+    "inspector"
+  );
+});

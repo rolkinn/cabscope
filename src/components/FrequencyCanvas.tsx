@@ -373,6 +373,10 @@ export const FrequencyCanvas: React.FC<FrequencyCanvasProps> = ({
         const rect = e.currentTarget.getBoundingClientRect();
         setHoverX(e.clientX - rect.left);
       }}
+      onPointerUp={(e) => {
+        if (e.pointerType === "touch") setHoverX(null);
+      }}
+      onPointerCancel={() => setHoverX(null)}
       onPointerLeave={() => setHoverX(null)}
     >
       <canvas ref={canvasRef} />
