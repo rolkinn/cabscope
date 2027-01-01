@@ -858,6 +858,83 @@ body,
   gap: 10px;
 }
 
+/* Stage 2: Tone Map Inline Frequency Overlay */
+.tonemap-layout {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: 8px;
+}
+
+.tonemap-overlay-card {
+  height: 152px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.tonemap-overlay-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: #14171c;
+  flex-shrink: 0;
+}
+
+.tonemap-overlay-info {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1;
+}
+
+.tonemap-overlay-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tonemap-overlay-meta {
+  font-size: 10.5px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.tonemap-overlay-canvas-wrap {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+
+.tonemap-overlay-canvas-wrap canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.tonemap-overlay-empty {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: 12px;
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  text-align: center;
+}
+
 /* Stage 2: Similar Matches & Duplicates */
 .similar-row {
   display: flex;

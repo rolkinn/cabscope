@@ -1,5 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { TRACE_COLORS } from "../lib/dsp.ts";
+import {
+  computeFrequencyYRange,
+  MAX_FREQ_HZ,
+  MIN_FREQ_HZ,
+  TRACE_COLORS,
+} from "../lib/dsp.ts";
 import type { IrAnalysis, IrUserMeta } from "../lib/types.ts";
 
 export type ToneMapAxis = "brightness" | "mids" | "tightness" | "centroid" | "tail";
@@ -32,6 +37,8 @@ const CATEGORY_PALETTE = [
   "#68d1c2",
 ];
 
+const OVERLAY_TICKS = [50, 100, 200, 500, 1000, 2000, 4000, 8000, 16000];
+
 function axisValue(ir: IrAnalysis, axis: ToneMapAxis): number {
   switch (axis) {
     case "brightness":
@@ -56,11 +63,11 @@ function axisLabels(axis: ToneMapAxis): { low: string; high: string; title: stri
     case "mids":
       return { low: "Scooped", high: "Pushed", title: "Mid Contour" };
     case "tightness":
-      return { low: "Boomy Low", high: "Tight Low", title: "Low-End Tightness" };
+      return { low: "Boomy", high: "Tight", title: "Low-End Tightness" };
     case "centroid":
-      return { low: "Low Centroid", high: "High Centroid", title: "Spectral Centroid" };
+      return { low: "Low", high: "High", title: "Spectral Centroid" };
     case "tail":
-      return { low: "Tight Close", high: "Roomy Tail", title: "Decay Tail" };
+      return { low: "Close", high: "Roomy", title: "Decay Tail" };
   }
 }
 
@@ -79,8 +86,26 @@ export const ToneMapCanvas: React.FC<ToneMapCanvasProps> = ({
 }) => {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [size, setSize] = useState({ w: 800, h: 420 });
+  const overlayWrapRef = useRef<HTMLDivElement>(null);
+  const overlayCanvasRef = useRef<HTMLCanvasElement>(null);
+  const [size, setSize] = useState({ w: 800, h: 360 });
+  const [overlaySize, setOverlaySize] = useState({ w: 800, h: 112 });
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+
+  const byId = useMemo(() => {
+    const map = new Map<string, IrAnalysis>();
+    for (const item of allItems) map.set(item.id, item);
+    return map;
+  }, [allItems]);
+
+  const focusedIr = focusedId ? byId.get(focusedId) ?? null : null;
+  const pinnedIrs = useMemo(
+    () =>
+      pinnedIds
+        .map((id) => byId.get(id))
+        .filter((x): x is IrAnalysis => Boolean(x)),
+    [pinnedIds, byId]
+  );
 
   useEffect(() => {
     const el = wrapRef.current;
@@ -95,8 +120,21 @@ export const ToneMapCanvas: React.FC<ToneMapCanvasProps> = ({
     return () => obs.disconnect();
   }, []);
 
+  useEffect(() => {
+    const el = overlayWrapRef.current;
+    if (!el) return;
+    const obs = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect;
+      if (rect && rect.width > 10 && rect.height > 10) {
+        setOverlaySize({ w: Math.round(rect.width), h: Math.round(rect.height) });
+      }
+    });
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [focusedIr]);
+
   // Build deterministic category -> color mapping
-  const { categoryColorMap, legendEntries } = useMemo(() => {
+  const categoryColorMap = useMemo(() => {
     const getCat = (ir: IrAnalysis): string => {
       if (colorBy === "pack") return ir.metadata.pack || "Root";
       if (colorBy === "speaker") return ir.metadata.speaker || "Unknown";
@@ -111,28 +149,22 @@ export const ToneMapCanvas: React.FC<ToneMapCanvasProps> = ({
       counts.set(c, (counts.get(c) ?? 0) + 1);
     }
     const sortedCats = Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
-    const colorMap = new Map<string, string>();
+    const map = new Map<string, string>();
     sortedCats.forEach(([cat], idx) => {
       if (colorBy === "phase") {
-        colorMap.set(cat, cat === "MPT" ? "#58c48d" : "#e86a5c");
+        map.set(cat, cat === "MPT" ? "#58c48d" : "#e86a5c");
       } else if (colorBy === "shortlist") {
-        colorMap.set(cat, cat === "Shortlisted" ? "#e59a3c" : "#5a6473");
+        map.set(cat, cat === "Shortlisted" ? "#e59a3c" : "#5a6473");
       } else {
-        colorMap.set(cat, CATEGORY_PALETTE[idx % CATEGORY_PALETTE.length]);
+        map.set(cat, CATEGORY_PALETTE[idx % CATEGORY_PALETTE.length]);
       }
     });
-    return {
-      categoryColorMap: { map: colorMap, getCat },
-      legendEntries: sortedCats.slice(0, 8).map(([cat, count]) => ({
-        label: cat,
-        count,
-        color: colorMap.get(cat) ?? "#8892a0",
-      })),
-    };
+    return { map, getCat };
   }, [allItems, colorBy, userMeta]);
 
   const pointsRef = useRef<Array<{ id: string; x: number; y: number; active: boolean }>>([]);
 
+  // Draw Main 2D Scatter Tone Map
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -144,17 +176,16 @@ export const ToneMapCanvas: React.FC<ToneMapCanvasProps> = ({
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const { w, h } = size;
-    const padL = 42;
-    const padR = 24;
-    const padT = 28;
-    const padB = 34;
+    const padL = 36;
+    const padR = 20;
+    const padT = 24;
+    const padB = 30;
     const plotW = Math.max(20, w - padL - padR);
     const plotH = Math.max(20, h - padT - padB);
 
     const xToPx = (v: number) => padL + ((v + 1) * 0.5) * plotW;
     const yToPx = (v: number) => padT + ((1 - v) * 0.5) * plotH;
 
-    // Background
     ctx.fillStyle = "#0d0f12";
     ctx.fillRect(0, 0, w, h);
 
@@ -165,8 +196,7 @@ export const ToneMapCanvas: React.FC<ToneMapCanvasProps> = ({
     ctx.fillRect(padL, padT, cx - padL, cy - padT);
     ctx.fillRect(cx, cy, padL + plotW - cx, padT + plotH - cy);
 
-    // Outer frame & gridlines
-    ctx.strokeStyle = "rgba(255,255,255,0.06)";
+    // Gridlines
     ctx.lineWidth = 1;
     for (const t of [-0.5, 0, 0.5]) {
       const gx = Math.round(xToPx(t)) + 0.5;
@@ -190,7 +220,7 @@ export const ToneMapCanvas: React.FC<ToneMapCanvasProps> = ({
     const xMeta = axisLabels(xAxis);
     const yMeta = axisLabels(yAxis);
     ctx.font = '600 10px "Inter", sans-serif';
-    ctx.fillStyle = "rgba(154, 163, 176, 0.52)";
+    ctx.fillStyle = "rgba(154, 163, 176, 0.55)";
     ctx.textBaseline = "top";
     ctx.textAlign = "left";
     ctx.fillText(`${xMeta.low.toUpperCase()} · ${yMeta.high.toUpperCase()}`, padL + 8, padT + 7);
@@ -207,25 +237,23 @@ export const ToneMapCanvas: React.FC<ToneMapCanvasProps> = ({
     ctx.fillStyle = "#8a94a4";
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
-    ctx.fillText(`← ${xMeta.low}`, padL, padT + plotH + 10);
+    ctx.fillText(`← ${xMeta.low}`, padL, padT + plotH + 9);
     ctx.textAlign = "center";
     ctx.fillStyle = "#b8c1ce";
-    ctx.fillText(xMeta.title, padL + plotW * 0.5, padT + plotH + 10);
+    ctx.fillText(xMeta.title, padL + plotW * 0.5, padT + plotH + 9);
     ctx.textAlign = "right";
     ctx.fillStyle = "#8a94a4";
-    ctx.fillText(`${xMeta.high} →`, padL + plotW, padT + plotH + 10);
+    ctx.fillText(`${xMeta.high} →`, padL + plotW, padT + plotH + 9);
 
-    // Y axis title along top left
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
     ctx.fillStyle = "#b8c1ce";
-    ctx.fillText(`↑ ${yMeta.title}`, padL, 17);
+    ctx.fillText(`↑ ${yMeta.title}`, padL, 16);
 
-    // Compute and draw dots
     const pts: Array<{ id: string; x: number; y: number; active: boolean }> = [];
-    const hoveredIr = hoveredId ? allItems.find((i) => i.id === hoveredId) ?? null : null;
+    const hoveredIr = hoveredId ? byId.get(hoveredId) ?? null : null;
 
-    // Pass 1: Ghost (filtered out) dots
+    // Ghost (filtered out) dots
     if (showGhosts) {
       for (const ir of allItems) {
         if (filteredIds.has(ir.id)) continue;
@@ -239,7 +267,7 @@ export const ToneMapCanvas: React.FC<ToneMapCanvasProps> = ({
       }
     }
 
-    // Pass 2: Active dots
+    // Active dots
     for (const ir of allItems) {
       if (!filteredIds.has(ir.id)) continue;
       const x = xToPx(axisValue(ir, xAxis));
@@ -284,83 +312,36 @@ export const ToneMapCanvas: React.FC<ToneMapCanvasProps> = ({
 
     pointsRef.current = pts;
 
-    // Hover Tooltip with Mini Frequency Sparkline!
+    // Lightweight mouse-only name label near hovered dot
     if (hoveredIr) {
       const pt = pts.find((p) => p.id === hoveredIr.id);
       if (pt) {
-        const boxW = 228;
-        const boxH = 112;
-        const bx = pt.x + 14 + boxW > padL + plotW ? pt.x - boxW - 14 : pt.x + 14;
-        const by = Math.max(padT + 4, Math.min(padT + plotH - boxH - 4, pt.y - boxH * 0.45));
-
-        ctx.fillStyle = "rgba(16, 19, 24, 0.96)";
+        const shortName =
+          hoveredIr.name.length > 30
+            ? `${hoveredIr.name.slice(0, 29)}…`
+            : hoveredIr.name;
+        ctx.font = '500 11px "Inter", sans-serif';
+        const tw = ctx.measureText(shortName).width + 16;
+        const th = 24;
+        const bx = pt.x + 12 + tw > padL + plotW ? pt.x - tw - 12 : pt.x + 12;
+        const by = Math.max(padT + 4, Math.min(padT + plotH - th - 4, pt.y - th * 0.5));
+        ctx.fillStyle = "rgba(16, 19, 24, 0.94)";
         ctx.strokeStyle = "#3a4352";
         ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.roundRect(bx, by, boxW, boxH, 6);
+        ctx.roundRect(bx, by, tw, th, 4);
         ctx.fill();
         ctx.stroke();
-
         ctx.fillStyle = "#eef1f5";
-        ctx.font = '600 11px "Inter", sans-serif';
         ctx.textAlign = "left";
-        ctx.textBaseline = "top";
-        const shortName =
-          hoveredIr.name.length > 28
-            ? `${hoveredIr.name.slice(0, 27)}…`
-            : hoveredIr.name;
-        ctx.fillText(shortName, bx + 10, by + 8);
-
-        ctx.fillStyle = "#9aa3b0";
-        ctx.font = '10.5px "JetBrains Mono", monospace';
-        const metaLine = [
-          hoveredIr.metadata.speaker,
-          hoveredIr.metadata.mic,
-          `${hoveredIr.spectralCentroidHz}Hz`,
-        ]
-          .filter(Boolean)
-          .join(" · ");
-        ctx.fillText(metaLine, bx + 10, by + 24);
-
-        // Mini 1/6-oct EQ sparkline inside hover card
-        const sx = bx + 10;
-        const sy = by + 43;
-        const sw = boxW - 20;
-        const sh = 46;
-        ctx.fillStyle = "#0b0d10";
-        ctx.strokeStyle = "#252b34";
-        ctx.fillRect(sx, sy, sw, sh);
-        ctx.strokeRect(sx + 0.5, sy + 0.5, sw, sh);
-
-        // 0 dB line
-        ctx.strokeStyle = "rgba(255,255,255,0.14)";
-        ctx.beginPath();
-        ctx.moveTo(sx, sy + sh * 0.42);
-        ctx.lineTo(sx + sw, sy + sh * 0.42);
-        ctx.stroke();
-
-        const curve = hoveredIr.curves.oct6Db;
-        const ref = hoveredIr.curves.normRefDb;
-        ctx.beginPath();
-        for (let i = 0; i < curve.length; i++) {
-          const px = sx + (i / (curve.length - 1)) * sw;
-          const relDb = Math.max(-24, Math.min(16, curve[i] - ref));
-          const py = sy + ((16 - relDb) / 40) * sh;
-          if (i === 0) ctx.moveTo(px, py);
-          else ctx.lineTo(px, py);
-        }
-        ctx.strokeStyle = "#e59a3c";
-        ctx.lineWidth = 1.6;
-        ctx.stroke();
-
-        ctx.fillStyle = "#7a8494";
-        ctx.font = '10px "Inter", sans-serif';
-        ctx.fillText("Click: Inspect  ·  Shift+Click: Pin", bx + 10, by + 94);
+        ctx.textBaseline = "middle";
+        ctx.fillText(shortName, bx + 8, by + th * 0.5);
       }
     }
   }, [
     size,
     allItems,
+    byId,
     filteredIds,
     pinnedIds,
     focusedId,
@@ -371,13 +352,137 @@ export const ToneMapCanvas: React.FC<ToneMapCanvasProps> = ({
     categoryColorMap,
   ]);
 
+  // Draw Bottom Frequency Overlay Preview when a dot is tapped/focused
+  useEffect(() => {
+    const canvas = overlayCanvasRef.current;
+    if (!canvas || !focusedIr) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = overlaySize.w * dpr;
+    canvas.height = overlaySize.h * dpr;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const { w, h } = overlaySize;
+    const padL = 34;
+    const padR = 12;
+    const padT = 8;
+    const padB = 20;
+    const plotW = Math.max(10, w - padL - padR);
+    const plotH = Math.max(10, h - padT - padB);
+
+    const logMin = Math.log10(MIN_FREQ_HZ);
+    const logMax = Math.log10(MAX_FREQ_HZ);
+    const freqToX = (hz: number) =>
+      padL +
+      ((Math.log10(Math.max(MIN_FREQ_HZ, Math.min(MAX_FREQ_HZ, hz))) - logMin) /
+        (logMax - logMin)) *
+        plotW;
+
+    const traces: Array<{ ir: IrAnalysis; color: string; isFocusedUnpinned: boolean }> =
+      pinnedIrs.map((ir, idx) => ({
+        ir,
+        color: TRACE_COLORS[idx % TRACE_COLORS.length],
+        isFocusedUnpinned: false,
+      }));
+    if (!pinnedIrs.some((p) => p.id === focusedIr.id)) {
+      traces.push({ ir: focusedIr, color: "#eef1f5", isFocusedUnpinned: true });
+    }
+
+    const plottedCurves = traces.map((t) =>
+      t.ir.curves.oct6Db.map((v) => v - t.ir.curves.normRefDb)
+    );
+    const { minDb, maxDb } = computeFrequencyYRange({
+      curves: plottedCurves,
+      freqs: focusedIr.curves.freqs,
+      deltaMode: false,
+      levelMatched: true,
+    });
+    const dbToY = (db: number) =>
+      padT + ((maxDb - db) / (maxDb - minDb)) * plotH;
+
+    ctx.fillStyle = "#0b0d10";
+    ctx.fillRect(0, 0, w, h);
+
+    // Horizontal gridlines (0 dB + +/-12 dB)
+    ctx.font = '9.5px "JetBrains Mono", monospace';
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    for (let db = Math.ceil(minDb / 12) * 12; db <= maxDb; db += 12) {
+      const y = Math.round(dbToY(db)) + 0.5;
+      ctx.strokeStyle = db === 0 ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.06)";
+      ctx.beginPath();
+      ctx.moveTo(padL, y);
+      ctx.lineTo(padL + plotW, y);
+      ctx.stroke();
+      ctx.fillStyle = db === 0 ? "#b8c1ce" : "#656f7d";
+      ctx.fillText(`${db > 0 ? "+" : ""}${db}`, padL - 5, y);
+    }
+
+    // Frequency gridlines
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    for (const f of OVERLAY_TICKS) {
+      const x = Math.round(freqToX(f)) + 0.5;
+      ctx.strokeStyle = "rgba(255,255,255,0.05)";
+      ctx.beginPath();
+      ctx.moveTo(x, padT);
+      ctx.lineTo(x, padT + plotH);
+      ctx.stroke();
+      ctx.fillStyle = "#656f7d";
+      ctx.fillText(f >= 1000 ? `${f / 1000}k` : `${f}`, x, padT + plotH + 4);
+    }
+
+    // Traces
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(padL, padT, plotW, plotH);
+    ctx.clip();
+
+    traces.forEach((trace, idx) => {
+      const freqs = trace.ir.curves.freqs;
+      const vals = plottedCurves[idx];
+      const isFocused = trace.ir.id === focusedIr.id;
+      ctx.beginPath();
+      for (let i = 0; i < freqs.length; i++) {
+        const x = freqToX(freqs[i]);
+        const y = dbToY(vals[i]);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = trace.color;
+      ctx.lineWidth = isFocused ? 2.2 : 1.5;
+      ctx.globalAlpha = isFocused ? 1.0 : 0.72;
+      ctx.stroke();
+      ctx.globalAlpha = 1.0;
+
+      if (isFocused) {
+        ctx.lineTo(freqToX(freqs[freqs.length - 1]), padT + plotH);
+        ctx.lineTo(freqToX(freqs[0]), padT + plotH);
+        ctx.closePath();
+        const grad = ctx.createLinearGradient(0, padT, 0, padT + plotH);
+        grad.addColorStop(
+          0,
+          trace.isFocusedUnpinned
+            ? "rgba(238, 241, 245, 0.14)"
+            : "rgba(229, 154, 60, 0.16)"
+        );
+        grad.addColorStop(1, "rgba(0, 0, 0, 0)");
+        ctx.fillStyle = grad;
+        ctx.fill();
+      }
+    });
+
+    ctx.restore();
+  }, [overlaySize, focusedIr, pinnedIrs]);
+
   const hitTest = (clientX: number, clientY: number): string | null => {
     const rect = wrapRef.current?.getBoundingClientRect();
     if (!rect) return null;
     const mx = clientX - rect.left;
     const my = clientY - rect.top;
     let bestId: string | null = null;
-    let bestDistSq = 16 * 16; // 16px touch-friendly hit radius
+    let bestDistSq = 18 * 18; // generous touch-friendly hit radius
     for (let i = pointsRef.current.length - 1; i >= 0; i--) {
       const p = pointsRef.current[i];
       const dx = p.x - mx;
@@ -391,13 +496,19 @@ export const ToneMapCanvas: React.FC<ToneMapCanvasProps> = ({
     return bestId;
   };
 
+  const focusedPinIdx = focusedIr ? pinnedIds.indexOf(focusedIr.id) : -1;
+
   return (
-    <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, gap: 6 }}>
+    <div className="tonemap-layout">
       <div
         ref={wrapRef}
         className="canvas-wrap"
-        style={{ cursor: hoveredId ? "pointer" : "crosshair" }}
-        onPointerMove={(e) => setHoveredId(hitTest(e.clientX, e.clientY))}
+        style={{ cursor: hoveredId ? "pointer" : "crosshair", minHeight: 190 }}
+        onPointerMove={(e) => {
+          if (e.pointerType === "mouse") {
+            setHoveredId(hitTest(e.clientX, e.clientY));
+          }
+        }}
         onPointerLeave={() => setHoveredId(null)}
         onClick={(e) => {
           const hit = hitTest(e.clientX, e.clientY);
@@ -416,41 +527,51 @@ export const ToneMapCanvas: React.FC<ToneMapCanvasProps> = ({
         <canvas ref={canvasRef} />
       </div>
 
-      {/* Compact Color Legend */}
-      <div
-        style={{
-          display: "flex",
-          flexWrap: "wrap",
-          alignItems: "center",
-          gap: "6px 12px",
-          padding: "2px 4px",
-          fontSize: 11,
-          color: "var(--ink-secondary)",
-        }}
-      >
-        {legendEntries.map((entry) => (
-          <span
-            key={entry.label}
-            style={{ display: "inline-flex", alignItems: "center", gap: 5 }}
-          >
-            <span
-              style={{
-                width: 8,
-                height: 8,
-                borderRadius: "50%",
-                background: entry.color,
-                display: "inline-block",
-              }}
-            />
-            <span>{entry.label}</span>
-            <span className="mono" style={{ color: "var(--ink-muted)" }}>
-              ({entry.count})
-            </span>
-          </span>
-        ))}
-        <span style={{ marginLeft: "auto", color: "var(--ink-muted)" }}>
-          Double-click or Shift+Click dot to pin to Frequency Overlay
-        </span>
+      {/* Bottom Frequency Overlay Panel for the Tapped/Selected Dot */}
+      <div className="tonemap-overlay-card">
+        {focusedIr ? (
+          <>
+            <div className="tonemap-overlay-head">
+              <div className="tonemap-overlay-info">
+                <span
+                  className="pinned-swatch"
+                  style={{
+                    background:
+                      focusedPinIdx >= 0
+                        ? TRACE_COLORS[focusedPinIdx % TRACE_COLORS.length]
+                        : "#eef1f5",
+                  }}
+                />
+                <span className="tonemap-overlay-name" title={focusedIr.name}>
+                  {focusedIr.name}
+                </span>
+                <span className="tonemap-overlay-meta mono">
+                  {[
+                    focusedIr.metadata.speaker,
+                    focusedIr.metadata.mic,
+                    `${focusedIr.spectralCentroidHz}Hz`,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </span>
+              </div>
+              <button
+                type="button"
+                className={`btn btn-sm ${focusedPinIdx >= 0 ? "btn-active" : ""}`}
+                onClick={() => onTogglePin(focusedIr.id)}
+              >
+                {focusedPinIdx >= 0 ? `Pinned #${focusedPinIdx + 1}` : "+ Pin"}
+              </button>
+            </div>
+            <div ref={overlayWrapRef} className="tonemap-overlay-canvas-wrap">
+              <canvas ref={overlayCanvasRef} />
+            </div>
+          </>
+        ) : (
+          <div className="tonemap-overlay-empty">
+            Tap any dot on the Tone Map to preview its frequency curve overlaid with pinned IRs.
+          </div>
+        )}
       </div>
     </div>
   );

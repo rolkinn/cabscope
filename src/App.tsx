@@ -769,6 +769,14 @@ export function App() {
                     <option value="phase">Color: MPT / Raw</option>
                     <option value="shortlist">Color: Shortlist</option>
                   </select>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${mapShowGhosts ? "btn-active" : ""}`}
+                    onClick={() => setMapShowGhosts((v) => !v)}
+                    title="Show filtered-out IRs faintly for context"
+                  >
+                    Show Context
+                  </button>
                 </>
               )}
             </div>
@@ -800,16 +808,6 @@ export function App() {
                     Bands
                   </button>
                 </>
-              )}
-              {analyzerTab === "tonemap" && (
-                <button
-                  type="button"
-                  className={`btn btn-sm ${mapShowGhosts ? "btn-active" : ""}`}
-                  onClick={() => setMapShowGhosts((v) => !v)}
-                  title="Show filtered-out IRs faintly for context"
-                >
-                  Show Context
-                </button>
               )}
               <button
                 type="button"
