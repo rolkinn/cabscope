@@ -23,6 +23,7 @@ import {
   DEFAULT_USER_META,
   loadLibraryCache,
   loadUserMetaMap,
+  mergeLibraryItems,
   parseLibrarySnapshot,
   saveLibraryCache,
   saveUserMetaMap,
@@ -235,6 +236,64 @@ export function App() {
     []
   );
 
+  const appendNewItems = useCallback(
+    (
+      incoming: IrAnalysis[],
+      label: string,
+      buffers?: Map<string, Uint8Array>
+    ) => {
+      if (incoming.length === 0) {
+        setStatusMsg(`No valid .wav IR files found in ${label}.`);
+        return;
+      }
+
+      const { merged, addedCount, replacedDemo } = mergeLibraryItems(
+        items,
+        incoming
+      );
+      if (replacedDemo) {
+        setRootFolder(null);
+        rawBuffersRef.current = new Map(buffers ?? []);
+      } else if (buffers) {
+        for (const [k, v] of buffers.entries()) {
+          rawBuffersRef.current.set(k, v);
+        }
+      }
+
+      setItems(merged);
+      setFocusedId(incoming[0].id);
+
+      if (replacedDemo) {
+        setPinnedIds(
+          incoming.slice(0, Math.min(2, incoming.length)).map((i) => i.id)
+        );
+        setReferenceId(incoming[0].id);
+        setPackFilter("");
+        setSpeakerFilter("");
+        setMicFilter("");
+        setBadgeFilter("");
+      } else {
+        setPinnedIds((prev) => {
+          const next = [...prev];
+          for (const item of incoming) {
+            if (next.length >= 6) break;
+            if (!next.includes(item.id)) next.push(item.id);
+          }
+          return next;
+        });
+      }
+
+      const total = merged.length;
+      setStatusMsg(
+        replacedDemo
+          ? `Loaded ${incoming.length} IR(s) from ${label}.`
+          : `Added ${addedCount} IR(s) from ${label} (${total} total in library).`
+      );
+      void saveLibraryCache(merged, replacedDemo ? null : rootFolder);
+    },
+    [items, rootFolder]
+  );
+
   const handleOpenFolder = async () => {
     if (isTauriRuntime()) {
       try {
@@ -262,7 +321,7 @@ export function App() {
           setStatusMsg(null);
           return;
         }
-        ingestNewItems(res.report.items, "selected files", null, res.rawBuffers);
+        appendNewItems(res.report.items, "selected files", res.rawBuffers);
       } catch (err) {
         setStatusMsg(`File load error: ${String(err)}`);
       }
@@ -271,13 +330,21 @@ export function App() {
     filesInputRef.current?.click();
   };
 
-  const handleBrowserFileList = async (files: FileList | null, label: string) => {
+  const handleBrowserFileList = async (
+    files: FileList | null,
+    label: string,
+    mode: "replace" | "append" = "replace"
+  ) => {
     if (!files || files.length === 0) return;
     setStatusMsg(`Analyzing ${files.length} files...`);
     const res = await analyzeBrowserFiles(files, (done, total) => {
       setStatusMsg(`Analyzing ${done} / ${total} WAV files...`);
     });
-    ingestNewItems(res.report.items, label, null, res.rawBuffers);
+    if (mode === "append") {
+      appendNewItems(res.report.items, label, res.rawBuffers);
+    } else {
+      ingestNewItems(res.report.items, label, null, res.rawBuffers);
+    }
   };
 
   const handleTogglePin = (id: string) => {
@@ -402,7 +469,7 @@ export function App() {
         multiple
         style={{ display: "none" }}
         onChange={(e) => {
-          void handleBrowserFileList(e.target.files, "WAV selection");
+          void handleBrowserFileList(e.target.files, "WAV selection", "append");
           e.target.value = "";
         }}
       />

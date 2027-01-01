@@ -104,6 +104,35 @@ export async function saveLibraryCache(
   });
 }
 
+export function mergeLibraryItems(
+  existing: IrAnalysis[],
+  incoming: IrAnalysis[]
+): { merged: IrAnalysis[]; addedCount: number; replacedDemo: boolean } {
+  const onlyDemo =
+    existing.length > 0 && existing.every((item) => item.id.startsWith("demo:"));
+  if (onlyDemo) {
+    return {
+      merged: [...incoming],
+      addedCount: incoming.length,
+      replacedDemo: true,
+    };
+  }
+
+  const byId = new Map<string, IrAnalysis>();
+  for (const item of existing) byId.set(item.id, item);
+
+  let addedCount = 0;
+  for (const item of incoming) {
+    if (!byId.has(item.id)) addedCount++;
+    byId.set(item.id, item);
+  }
+
+  const merged = Array.from(byId.values()).sort((a, b) =>
+    a.relativePath.localeCompare(b.relativePath)
+  );
+  return { merged, addedCount, replacedDemo: false };
+}
+
 export async function loadLibraryCache(): Promise<CachedLibraryState | null> {
   const db = await openCacheDb();
   if (!db) return null;

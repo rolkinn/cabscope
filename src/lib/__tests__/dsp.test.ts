@@ -133,3 +133,22 @@ test("computeFrequencyYRange frames loud and quiet un-matched IRs without clippi
   assert.ok(quietRange.maxDb >= -18 && quietRange.maxDb <= 0, `maxDb=${quietRange.maxDb}`);
   assert.ok(quietRange.minDb <= -72, `minDb=${quietRange.minDb}`);
 });
+
+test("mergeLibraryItems replaces demo pack on first real load and appends cleanly thereafter", async () => {
+  const { mergeLibraryItems } = await import("../storage.ts");
+  const demo = generateDemoLibrary();
+  const real1 = { ...demo[0], id: "file:/a.wav", name: "a.wav", relativePath: "a.wav" };
+  const real2 = { ...demo[1], id: "file:/b.wav", name: "b.wav", relativePath: "b.wav" };
+
+  // Appending to demo pack replaces demo items
+  const first = mergeLibraryItems(demo, [real1]);
+  assert.equal(first.replacedDemo, true);
+  assert.equal(first.merged.length, 1);
+  assert.equal(first.merged[0].id, "file:/a.wav");
+
+  // Appending to real library adds new items and deduplicates existing IDs
+  const second = mergeLibraryItems(first.merged, [real1, real2]);
+  assert.equal(second.replacedDemo, false);
+  assert.equal(second.addedCount, 1);
+  assert.equal(second.merged.length, 2);
+});

@@ -38,6 +38,8 @@ class MainActivity : TauriActivity() {
                 val outRoot = File(cacheDir, "cabscope_folder_import")
                 if (outRoot.exists()) outRoot.deleteRecursively()
                 outRoot.mkdirs()
+                val oldWavImport = File(cacheDir, "cabscope_wav_import")
+                if (oldWavImport.exists()) oldWavImport.deleteRecursively()
 
                 val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
                 val counter = IntArray(1)
@@ -80,8 +82,7 @@ class MainActivity : TauriActivity() {
             try {
                 dispatchStatus("Importing ${uris.size} selected file(s)...")
                 val outRoot = File(cacheDir, "cabscope_wav_import")
-                if (outRoot.exists()) outRoot.deleteRecursively()
-                outRoot.mkdirs()
+                if (!outRoot.exists()) outRoot.mkdirs()
 
                 val copiedPaths = mutableListOf<String>()
                 uris.forEachIndexed { idx, uri ->
