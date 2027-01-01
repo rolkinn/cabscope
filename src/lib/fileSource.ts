@@ -3,8 +3,30 @@ import { synthesizeDemoWavForId } from "./demoIrs.ts";
 import type { IrAnalysis, ScanReport } from "./types.ts";
 import { buildZipArchive, encodeWav24BitMono, type ZipEntry } from "./zip.ts";
 
+interface CabScopeAndroidBridge {
+  pickFolder: () => void;
+  pickWavFiles: () => void;
+  saveZipBase64: (fileName: string, base64Data: string) => void;
+}
+
+declare global {
+  interface Window {
+    CabScopeAndroid?: CabScopeAndroidBridge;
+    __cabscopeAndroidFolderPicked?: (folderPath: string, count: number) => void;
+    __cabscopeAndroidFilesPicked?: (filePaths: string[]) => void;
+    __cabscopeAndroidCancelled?: (kind: string) => void;
+    __cabscopeAndroidError?: (message: string) => void;
+    __cabscopeAndroidStatus?: (message: string) => void;
+    __cabscopeAndroidZipSaved?: (ok: boolean, fileName: string) => void;
+  }
+}
+
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+export function hasAndroidBridge(): boolean {
+  return typeof window !== "undefined" && Boolean(window.CabScopeAndroid);
 }
 
 export interface FolderScanResult {
@@ -12,14 +34,58 @@ export interface FolderScanResult {
   rootFolder: string;
 }
 
+function uint8ToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const chunk = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...chunk);
+  }
+  return btoa(binary);
+}
+
 /**
- * Opens a folder picker in Tauri (Desktop Windows/macOS) and delegates recursive
- * multi-threaded WAV scanning + FFT directly to the native Rust cabscope-dsp engine.
+ * Opens a folder picker:
+ * - On Android: uses native SAF ACTION_OPEN_DOCUMENT_TREE via MainActivity bridge,
+ *   copies nested .wav IRs into app cache, then runs multi-threaded Rust scan_ir_folder.
+ * - On Desktop (Windows/macOS): uses Tauri native directory dialog + Rust scan_ir_folder.
  */
-export async function pickAndScanTauriFolder(): Promise<FolderScanResult | null> {
-  const { open } = await import("@tauri-apps/plugin-dialog");
+export async function pickAndScanTauriFolder(
+  onStatus?: (msg: string) => void
+): Promise<FolderScanResult | null> {
   const { invoke } = await import("@tauri-apps/api/core");
 
+  if (hasAndroidBridge() && window.CabScopeAndroid) {
+    const folderPath = await new Promise<string | null>((resolve, reject) => {
+      const cleanup = () => {
+        window.__cabscopeAndroidFolderPicked = undefined;
+        window.__cabscopeAndroidCancelled = undefined;
+        window.__cabscopeAndroidError = undefined;
+        window.__cabscopeAndroidStatus = undefined;
+      };
+      window.__cabscopeAndroidStatus = (msg) => onStatus?.(msg);
+      window.__cabscopeAndroidFolderPicked = (path, count) => {
+        cleanup();
+        onStatus?.(`Analyzing ${count} .wav files with Rust DSP...`);
+        resolve(path);
+      };
+      window.__cabscopeAndroidCancelled = () => {
+        cleanup();
+        resolve(null);
+      };
+      window.__cabscopeAndroidError = (err) => {
+        cleanup();
+        reject(new Error(err));
+      };
+      window.CabScopeAndroid!.pickFolder();
+    });
+
+    if (!folderPath) return null;
+    const report = await invoke<ScanReport>("scan_ir_folder", { folderPath });
+    return { report, rootFolder: folderPath };
+  }
+
+  const { open } = await import("@tauri-apps/plugin-dialog");
   const selected = await open({
     directory: true,
     multiple: false,
@@ -34,16 +100,54 @@ export async function pickAndScanTauriFolder(): Promise<FolderScanResult | null>
 }
 
 /**
- * Picks one or more WAV files in Tauri (works on Desktop AND Android Scoped Storage).
- * On Android content:// URIs, reads bytes via plugin-fs and passes them to Rust DSP.
+ * Opens a multi-file WAV picker:
+ * - On Android: launches Intent.createChooser(ACTION_GET_CONTENT) via MainActivity bridge
+ *   so Android prompts with all installed file browser apps (My Files, Solid Explorer, Drive, etc.).
+ * - On Desktop (Windows/macOS): uses Tauri native file dialog + Rust analyze_ir_files.
  */
-export async function pickAndAnalyzeTauriFiles(): Promise<{
+export async function pickAndAnalyzeTauriFiles(
+  onStatus?: (msg: string) => void
+): Promise<{
   report: ScanReport;
   rawBuffers: Map<string, Uint8Array>;
 } | null> {
-  const { open } = await import("@tauri-apps/plugin-dialog");
   const { invoke } = await import("@tauri-apps/api/core");
+  const rawBuffers = new Map<string, Uint8Array>();
 
+  if (hasAndroidBridge() && window.CabScopeAndroid) {
+    const filePaths = await new Promise<string[] | null>((resolve, reject) => {
+      const cleanup = () => {
+        window.__cabscopeAndroidFilesPicked = undefined;
+        window.__cabscopeAndroidCancelled = undefined;
+        window.__cabscopeAndroidError = undefined;
+        window.__cabscopeAndroidStatus = undefined;
+      };
+      window.__cabscopeAndroidStatus = (msg) => onStatus?.(msg);
+      window.__cabscopeAndroidFilesPicked = (paths) => {
+        cleanup();
+        onStatus?.(`Analyzing ${paths.length} WAV file(s) with Rust DSP...`);
+        resolve(paths);
+      };
+      window.__cabscopeAndroidCancelled = () => {
+        cleanup();
+        resolve(null);
+      };
+      window.__cabscopeAndroidError = (err) => {
+        cleanup();
+        reject(new Error(err));
+      };
+      window.CabScopeAndroid!.pickWavFiles();
+    });
+
+    if (!filePaths) return null;
+    if (filePaths.length === 0) {
+      return { report: { items: [], skipped: 0, errors: [] }, rawBuffers };
+    }
+    const report = await invoke<ScanReport>("analyze_ir_files", { filePaths });
+    return { report, rawBuffers };
+  }
+
+  const { open } = await import("@tauri-apps/plugin-dialog");
   const selected = await open({
     directory: false,
     multiple: true,
@@ -55,7 +159,6 @@ export async function pickAndAnalyzeTauriFiles(): Promise<{
   const paths = Array.isArray(selected) ? selected : [selected];
   if (paths.length === 0) return null;
 
-  const rawBuffers = new Map<string, Uint8Array>();
   const isContentUri = paths.some((p) => p.startsWith("content://"));
   if (!isContentUri) {
     const report = await invoke<ScanReport>("analyze_ir_files", {
@@ -64,7 +167,6 @@ export async function pickAndAnalyzeTauriFiles(): Promise<{
     return { report, rawBuffers };
   }
 
-  // Android Scoped Storage fallback: read each content:// URI via tauri-plugin-fs
   const { readFile } = await import("@tauri-apps/plugin-fs");
   const items: IrAnalysis[] = [];
   const errors: string[] = [];
@@ -132,8 +234,6 @@ export async function analyzeBrowserFiles(
 
 /**
  * Exports shortlisted IRs as a clean .zip bundle ready to unzip and import into VoidX-Control.
- * Uses native Rust filesystem ZIP on Tauri Desktop when backed by disk files, or builds a
- * standards-compliant PKZIP in memory for Browser / Demo / Android sessions.
  */
 export async function exportShortlistZip(params: {
   shortlisted: IrAnalysis[];
@@ -147,6 +247,7 @@ export async function exportShortlistZip(params: {
 
   const allFromDisk =
     isTauriRuntime() &&
+    !hasAndroidBridge() &&
     shortlisted.every((ir) => ir.id.startsWith("fs:") || ir.id.startsWith("file:"));
 
   if (allFromDisk) {
@@ -168,7 +269,75 @@ export async function exportShortlistZip(params: {
     return { exportedCount: count, destination: targetPath };
   }
 
-  // In-memory PKZIP builder (Browser, Demo Pack, or Android content:// buffers)
+  // On Android, build ZIP bytes (from Rust disk files or demo/in-memory buffers) and save via SAF
+  if (hasAndroidBridge() && window.CabScopeAndroid) {
+    const { invoke } = await import("@tauri-apps/api/core");
+    let zipBytes: Uint8Array;
+    let count = 0;
+
+    if (shortlisted.every((ir) => ir.id.startsWith("fs:") || ir.id.startsWith("file:"))) {
+      const raw = await invoke<number[]>("build_shortlist_zip_bytes", {
+        rootFolder,
+        relativePaths: shortlisted.map((ir) => ir.relativePath),
+      });
+      zipBytes = new Uint8Array(raw);
+      count = shortlisted.length;
+    } else {
+      const entries = buildInMemoryZipEntries(shortlisted, rawBuffers);
+      if (entries.length === 0) {
+        throw new Error("No readable WAV files found — re-open your folder first.");
+      }
+      zipBytes = buildZipArchive(entries);
+      count = entries.length;
+    }
+
+    const savedName = await new Promise<string | null>((resolve, reject) => {
+      const cleanup = () => {
+        window.__cabscopeAndroidZipSaved = undefined;
+        window.__cabscopeAndroidError = undefined;
+      };
+      window.__cabscopeAndroidZipSaved = (ok, name) => {
+        cleanup();
+        resolve(ok ? name : null);
+      };
+      window.__cabscopeAndroidError = (err) => {
+        cleanup();
+        reject(new Error(err));
+      };
+      window.CabScopeAndroid!.saveZipBase64(
+        "CabScope_Shortlist.zip",
+        uint8ToBase64(zipBytes)
+      );
+    });
+
+    if (!savedName) return { exportedCount: 0, destination: "cancelled" };
+    return { exportedCount: count, destination: savedName };
+  }
+
+  const entries = buildInMemoryZipEntries(shortlisted, rawBuffers);
+  if (entries.length === 0) {
+    throw new Error(
+      "Original WAV bytes aren't loaded in memory — re-open your folder to export the ZIP."
+    );
+  }
+
+  const zipBytes = buildZipArchive(entries);
+  const blob = new Blob([zipBytes as unknown as BlobPart], {
+    type: "application/zip",
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "CabScope_Shortlist.zip";
+  a.click();
+  URL.revokeObjectURL(url);
+  return { exportedCount: entries.length, destination: "CabScope_Shortlist.zip" };
+}
+
+function buildInMemoryZipEntries(
+  shortlisted: IrAnalysis[],
+  rawBuffers: Map<string, Uint8Array>
+): ZipEntry[] {
   const entries: ZipEntry[] = [];
   const usedNames = new Set<string>();
   for (const ir of shortlisted) {
@@ -193,22 +362,5 @@ export async function exportShortlistZip(params: {
       data,
     });
   }
-
-  if (entries.length === 0) {
-    throw new Error(
-      "Original WAV bytes aren't loaded in memory — re-open your folder to export the ZIP."
-    );
-  }
-
-  const zipBytes = buildZipArchive(entries);
-  const blob = new Blob([zipBytes as unknown as BlobPart], {
-    type: "application/zip",
-  });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = "CabScope_Shortlist.zip";
-  a.click();
-  URL.revokeObjectURL(url);
-  return { exportedCount: entries.length, destination: "CabScope_Shortlist.zip" };
+  return entries;
 }

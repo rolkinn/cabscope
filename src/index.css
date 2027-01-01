@@ -888,7 +888,20 @@ body,
     display: none;
   }
   .topbar {
-    padding: 0 10px;
+    height: auto;
+    min-height: 48px;
+    padding: 8px 10px;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .topbar-actions {
+    width: 100%;
+    overflow-x: auto;
+    padding-bottom: 2px;
+    scrollbar-width: none;
+  }
+  .topbar-actions::-webkit-scrollbar {
+    display: none;
   }
   .workbench {
     display: flex;
@@ -911,7 +924,6 @@ body,
     grid-template-columns: repeat(3, 1fr);
     background: var(--bg-panel);
     border-top: 1px solid var(--border-subtle);
-    padding-bottom: env(safe-area-inset-bottom);
     flex-shrink: 0;
   }
   .mobile-nav-btn {

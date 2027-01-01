@@ -231,12 +231,10 @@ fn analyze_ir_bytes(
         .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
-fn export_shortlist_zip(
+fn load_shortlist_entries(
     root_folder: Option<String>,
     relative_paths: Vec<String>,
-    output_zip_path: String,
-) -> Result<usize, String> {
+) -> Result<Vec<(String, Vec<u8>)>, String> {
     let mut loaded: Vec<(String, Vec<u8>)> = Vec::new();
     for rel in relative_paths {
         let full_path = match &root_folder {
@@ -254,6 +252,16 @@ fn export_shortlist_zip(
     if loaded.is_empty() {
         return Err("No readable shortlisted WAV files found on disk".into());
     }
+    Ok(loaded)
+}
+
+#[tauri::command]
+fn export_shortlist_zip(
+    root_folder: Option<String>,
+    relative_paths: Vec<String>,
+    output_zip_path: String,
+) -> Result<usize, String> {
+    let loaded = load_shortlist_entries(root_folder, relative_paths)?;
     let entries: Vec<cabscope_dsp::ZipEntry<'_>> = loaded
         .iter()
         .map(|(name, data)| cabscope_dsp::ZipEntry {
@@ -266,6 +274,22 @@ fn export_shortlist_zip(
     Ok(loaded.len())
 }
 
+#[tauri::command]
+fn build_shortlist_zip_bytes(
+    root_folder: Option<String>,
+    relative_paths: Vec<String>,
+) -> Result<Vec<u8>, String> {
+    let loaded = load_shortlist_entries(root_folder, relative_paths)?;
+    let entries: Vec<cabscope_dsp::ZipEntry<'_>> = loaded
+        .iter()
+        .map(|(name, data)| cabscope_dsp::ZipEntry {
+            name: name.clone(),
+            data: data.as_slice(),
+        })
+        .collect();
+    Ok(cabscope_dsp::build_zip_archive(&entries))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -275,7 +299,8 @@ pub fn run() {
             scan_ir_folder,
             analyze_ir_files,
             analyze_ir_bytes,
-            export_shortlist_zip
+            export_shortlist_zip,
+            build_shortlist_zip_bytes
         ])
         .run(tauri::generate_context!())
         .expect("error while running CabScope");

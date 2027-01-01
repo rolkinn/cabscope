@@ -169,6 +169,9 @@ jobs:
       - name: Initialize Tauri Android project
         run: npx tauri android init --ci
 
+      - name: Apply custom Android MainActivity (insets, SAF folder picker & app chooser)
+        run: cp src-tauri/android-src/MainActivity.kt src-tauri/gen/android/app/src/main/java/com/cabscope/iranalyzer/MainActivity.kt
+
       - name: Build sideload-ready Android APK (ARM64 debug-signed)
         run: npx tauri android build --apk --debug --target aarch64
 

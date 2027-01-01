@@ -238,8 +238,8 @@ export function App() {
   const handleOpenFolder = async () => {
     if (isTauriRuntime()) {
       try {
-        setStatusMsg("Scanning folder with native Rust DSP engine...");
-        const res = await pickAndScanTauriFolder();
+        setStatusMsg("Opening folder picker...");
+        const res = await pickAndScanTauriFolder((msg) => setStatusMsg(msg));
         if (!res) {
           setStatusMsg(null);
           return;
@@ -256,8 +256,8 @@ export function App() {
   const handleOpenFiles = async () => {
     if (isTauriRuntime()) {
       try {
-        setStatusMsg("Analyzing selected WAV files...");
-        const res = await pickAndAnalyzeTauriFiles();
+        setStatusMsg("Opening file browser...");
+        const res = await pickAndAnalyzeTauriFiles((msg) => setStatusMsg(msg));
         if (!res) {
           setStatusMsg(null);
           return;
