@@ -288,8 +288,8 @@ export const LibraryPane: React.FC<LibraryPaneProps> = ({
                     style={{ fontSize: 10.5, color: "var(--ink-muted)" }}
                   >
                     {item.spectralCentroidHz >= 1000
-                      ? `${(item.spectralCentroidHz / 1000).toFixed(1)}k`
-                      : `${item.spectralCentroidHz}`}
+                      ? `${(item.spectralCentroidHz / 1000).toFixed(1)}kHz`
+                      : `${item.spectralCentroidHz}Hz`}
                   </span>
                 </div>
               </div>
