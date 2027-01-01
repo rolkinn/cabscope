@@ -546,9 +546,12 @@ body,
   border: none;
   color: var(--ink-muted);
   cursor: pointer;
-  padding: 0;
-  font-size: 13px;
+  padding: 2px 0 2px 4px;
+  font-size: 19px;
   line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
 }
 
 .star-btn.starred {
@@ -639,6 +642,11 @@ body,
 
 .canvas-stage.canvas-stage-tonemap {
   padding: 0;
+}
+
+.canvas-stage.canvas-stage-duplicates {
+  min-height: 0;
+  padding: 8px;
 }
 
 .canvas-wrap {
@@ -978,11 +986,12 @@ body,
 }
 
 .duplicates-header {
+  flex-shrink: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   padding: 12px 14px;
   background: var(--bg-panel);
   border-bottom: 1px solid var(--border-subtle);
@@ -990,14 +999,19 @@ body,
 
 .duplicates-list {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   padding: 12px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 14px;
 }
 
 .dup-card {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
   background: var(--bg-panel);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
@@ -1005,12 +1019,13 @@ body,
 }
 
 .dup-card-head {
+  flex-shrink: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 9px 12px;
+  padding: 10px 14px;
   background: var(--bg-elevated);
   border-bottom: 1px solid var(--border-subtle);
 }
@@ -1018,16 +1033,27 @@ body,
 .dup-members {
   display: flex;
   flex-direction: column;
+  max-height: 360px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 .dup-member-row {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 8px 12px;
+  padding: 11px 14px;
   border-bottom: 1px solid rgba(37, 42, 50, 0.55);
   cursor: pointer;
+}
+
+.dup-member-row .ir-name {
+  white-space: normal;
+  word-break: break-word;
+  line-height: 1.3;
+  font-size: 13px;
 }
 
 .dup-member-row:last-child {

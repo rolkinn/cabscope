@@ -79,8 +79,8 @@ export function App() {
   const [levelMatched, setLevelMatched] = useState(true);
   const [stompFilter, setStompFilter] = useState<StompFilterSettings>({
     enabled: false,
-    loCutHz: 80,
-    hiCutHz: 8500,
+    loCutHz: 20,
+    hiCutHz: 20000,
   });
 
   // Stage 2: Tone Map & Duplicates state
@@ -703,7 +703,7 @@ export function App() {
           onSortKeyChange={setSortKey}
           onSelectIr={(id) => {
             setFocusedId(id);
-            if (window.innerWidth < 760) setMobileTab("analyzer");
+            if (window.innerWidth < 760) setMobileTab("inspector");
           }}
           onTogglePin={handleTogglePin}
           onToggleStar={(id) => {
@@ -925,7 +925,11 @@ export function App() {
           {/* Main Visualizer Stage */}
           <div
             className={`canvas-stage ${
-              analyzerTab === "tonemap" ? "canvas-stage-tonemap" : ""
+              analyzerTab === "tonemap"
+                ? "canvas-stage-tonemap"
+                : analyzerTab === "duplicates"
+                  ? "canvas-stage-duplicates"
+                  : ""
             }`}
           >
             {analyzerTab === "frequency" && (
