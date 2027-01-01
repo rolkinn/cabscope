@@ -590,11 +590,10 @@ export function App() {
             if (window.innerWidth < 760) setMobileTab("analyzer");
           }}
           onTogglePin={handleTogglePin}
-          onToggleStar={(id) =>
-            handleUpdateUserMeta(id, {
-              starred: !(userMeta[id]?.starred ?? false),
-            })
-          }
+          onToggleStar={(id) => {
+            const next = !(userMeta[id]?.shortlisted ?? false);
+            handleUpdateUserMeta(id, { shortlisted: next, starred: next });
+          }}
         />
 
         {/* Center Analyzer Stage */}
@@ -856,11 +855,10 @@ export function App() {
                 userMeta={userMeta}
                 onOverlayCluster={handleOverlayCluster}
                 onFocusIr={(id) => setFocusedId(id)}
-                onToggleShortlist={(id) =>
-                  handleUpdateUserMeta(id, {
-                    shortlisted: !(userMeta[id]?.shortlisted ?? false),
-                  })
-                }
+                onToggleShortlist={(id) => {
+                  const next = !(userMeta[id]?.shortlisted ?? false);
+                  handleUpdateUserMeta(id, { shortlisted: next, starred: next });
+                }}
               />
             )}
           </div>

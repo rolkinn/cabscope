@@ -73,11 +73,12 @@ export const InspectorPane: React.FC<InspectorPaneProps> = ({
         <button
           type="button"
           className={`btn btn-sm ${meta.shortlisted ? "btn-primary" : ""}`}
-          onClick={() =>
-            onUpdateUserMeta(ir.id, { shortlisted: !meta.shortlisted })
-          }
+          onClick={() => {
+            const next = !meta.shortlisted;
+            onUpdateUserMeta(ir.id, { shortlisted: next, starred: next });
+          }}
         >
-          {meta.shortlisted ? "In Shortlist" : "+ Shortlist"}
+          {meta.shortlisted ? "★ Shortlisted" : "☆ Shortlist"}
         </button>
       </div>
 

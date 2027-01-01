@@ -123,7 +123,7 @@ export const DuplicatesPanel: React.FC<DuplicatesPanelProps> = ({
                           onToggleShortlist(id);
                         }}
                       >
-                        {shortlisted ? "Shortlisted" : "+ Shortlist"}
+                        {shortlisted ? "★ Shortlisted" : "☆ Shortlist"}
                       </button>
                     </div>
                   );

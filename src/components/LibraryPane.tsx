@@ -104,9 +104,9 @@ export const LibraryPane: React.FC<LibraryPaneProps> = ({
           type="button"
           className={`btn btn-sm ${onlyShortlist ? "btn-active" : "btn-ghost"}`}
           onClick={onToggleOnlyShortlist}
-          title="Filter to StompStation shortlist"
+          title="Filter to Shortlist (starred IRs)"
         >
-          Shortlist ({shortlistCount})
+          ★ Shortlist ({shortlistCount})
         </button>
       </div>
 
@@ -270,14 +270,18 @@ export const LibraryPane: React.FC<LibraryPaneProps> = ({
                 <div className="ir-right">
                   <button
                     type="button"
-                    className={`star-btn ${uMeta?.starred ? "starred" : ""}`}
+                    className={`star-btn ${uMeta?.shortlisted ? "starred" : ""}`}
                     onClick={(e) => {
                       e.stopPropagation();
                       onToggleStar(item.id);
                     }}
-                    title="Star IR"
+                    title={
+                      uMeta?.shortlisted
+                        ? "Remove from Shortlist"
+                        : "Add to Shortlist"
+                    }
                   >
-                    {uMeta?.starred ? "★" : "☆"}
+                    {uMeta?.shortlisted ? "★" : "☆"}
                   </button>
                   <span
                     className="mono"

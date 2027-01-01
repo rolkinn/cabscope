@@ -17,7 +17,18 @@ export function loadUserMetaMap(): Record<string, IrUserMeta> {
     const raw = localStorage.getItem(META_STORAGE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw);
-    return typeof parsed === "object" && parsed !== null ? parsed : {};
+    if (typeof parsed !== "object" || parsed === null) return {};
+    const out: Record<string, IrUserMeta> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, Partial<IrUserMeta>>)) {
+      const inShortlist = Boolean(v?.shortlisted || v?.starred);
+      out[k] = {
+        ...DEFAULT_USER_META,
+        ...v,
+        starred: inShortlist,
+        shortlisted: inShortlist,
+      };
+    }
+    return out;
   } catch {
     return {};
   }
