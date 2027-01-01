@@ -498,8 +498,8 @@ export function App() {
             </svg>
           </div>
           <h1 className="brand-title">CabScope</h1>
-          <span className="brand-sub">
-            IR Library Analyzer · StompStation PRO Ready
+          <span className="brand-status" title={statusMsg ?? undefined}>
+            {statusMsg || "IR Library Analyzer"}
           </span>
         </div>
 
@@ -922,26 +922,6 @@ export function App() {
                   {(stompFilter.hiCutHz / 1000).toFixed(1)} kHz
                 </span>
               </div>
-            </div>
-          )}
-
-          {statusMsg && (
-            <div
-              style={{
-                padding: "5px 14px",
-                fontSize: 11,
-                color: "var(--ink-muted)",
-                background: "#111418",
-                borderTop: "1px solid var(--border-subtle)",
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-              }}
-            >
-              <span>{statusMsg}</span>
-              <span className="mono">
-                {isTauriRuntime() ? "Rust DSP (Native)" : "Local Web DSP"}
-              </span>
             </div>
           )}
         </section>
